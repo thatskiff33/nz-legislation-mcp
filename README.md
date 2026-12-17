@@ -103,7 +103,7 @@ set-up steps have not been checked by hand.
 ## Caching and freshness
 
 The Legislation API is a live view: it changes through the day as the Parliamentary Counsel
-Office (PCO) publishes. To answer faster and make fewer requests against your daily quota, the
+Office (PCO) publishes legislation. To answer faster and make fewer requests against your daily quota, the
 server keeps recent results in its own memory for a short time:
 
 | What is kept                                                               | For up to  |
@@ -112,20 +112,21 @@ server keeps recent results in its own memory for a short time:
 | The record of one dated version, and provision text read from that version | 1 hour     |
 
 The trade-off is freshness. Within those times the server answers from memory without asking
-the API again, so an answer can be that far behind. For example, a version published five
-minutes ago may not show as the latest for up to 10 minutes, and a correction PCO makes to an
+the API again, so an answer can be that far behind. For example, a newly published version may
+not show as the latest until up to 10 minutes after it is published, and a correction to an
 existing version may not show in its text for up to an hour. If that matters, check
 [legislation.govt.nz](https://www.legislation.govt.nz), or turn the cache off.
 
 - The cache lives only in the memory of the running server, on your own device or your own
-  server. Nothing is written to disk, nothing is shared with anyone else, and it is emptied when
-  the server stops.
+  server. Nothing is written to disk or sent anywhere else, and it is emptied when the server
+  stops. A self-hosted endpoint has one cache, used by every account you let in (which should
+  be only you, because the API key is personal).
 - To turn it off, set the environment variable `LEGISLATION_NZ_CACHE=off` where you configure
-  the server. Every call then asks the API, and each page of a long provision downloads the
-  whole document again.
-- PCO confirmed by email on 17 December 2026 that it has no concerns with caching API
-  responses, technically or under the API terms of use, and that how much to cache is for each
-  developer to decide. See [docs/api-notes.md](docs/api-notes.md).
+  the server. Each request then goes to the API, and each page of a long provision downloads
+  the whole document again.
+- PCO confirmed by email on 17 December 2026 that it has no concerns with caching responses,
+  technically or under the API terms of use, and that how much to cache is this project's call.
+  See [docs/api-notes.md](docs/api-notes.md).
 
 ## Security and privacy
 

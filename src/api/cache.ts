@@ -3,9 +3,10 @@
  *
  * Caching is on by default (LEGISLATION_NZ_CACHE=off turns it off). It is held in this process
  * only: nothing is written to disk or shared with another process, and it is gone when the
- * process stops. PCO confirmed by email on 17 December 2026 that caching API responses is
- * acceptable (docs/api-notes.md, issue #3). Entries are never revalidated: they are served
- * until their lifetime ends, so a result can be that much older than the live API.
+ * process stops. In HTTP mode the one process, and so the one cache, serves every account the
+ * operator admits. PCO confirmed by email on 17 December 2026 that it has no concerns with
+ * caching responses (docs/api-notes.md, issue #3). Entries are never revalidated: they are
+ * served for up to their lifetime, so a result can be that much older than the live API.
  *
  * Coalescing is always on: it shares one in-flight request between identical concurrent calls
  * and stores nothing once the request settles.
@@ -103,8 +104,9 @@ export class MemoryCache implements ResponseCache {
 /** Most API responses kept by the response cache. */
 const RESPONSE_CACHE_MAX_ENTRIES = 500;
 /**
- * Total size budget for the response cache, in characters of JSON. The parsed objects take
- * several times that in memory, so this keeps the cache to tens of megabytes. A 100-item
+ * Total size budget for the response cache, in characters of JSON. Parsed and frozen, a
+ * response measured about 1.5 bytes per character (a real version list) and at most about 4.5
+ * (the densest shape the schemas accept), so the cache holds at most about 36 MB. A 100-item
  * version list is about 55,000 characters, so about 145 of them fit.
  *
  * @internal Exported for tests.

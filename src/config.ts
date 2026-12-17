@@ -24,7 +24,7 @@ export type LogLevel = (typeof LOG_LEVELS)[number];
 /**
  * Response caching modes. `memory` (the default) keeps results in this process only, for the
  * short lifetimes in CACHE_TTL_MS; `off` asks the API every time. PCO confirmed by email on
- * 17 December 2026 that caching is acceptable (docs/api-notes.md, issue #3).
+ * 17 December 2026 that it has no concerns with caching responses (docs/api-notes.md, issue #3).
  */
 const CACHE_MODES = ["off", "memory"] as const;
 type CacheMode = (typeof CACHE_MODES)[number];

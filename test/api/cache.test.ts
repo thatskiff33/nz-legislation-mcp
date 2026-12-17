@@ -156,6 +156,14 @@ describe("the response cache", () => {
     expect(cache.get("24")).toBeUndefined();
   });
 
+  it("keeps at most 500 responses", () => {
+    const cache = createResponseCache();
+    for (let i = 0; i <= 500; i += 1) cache.set(String(i), { i }, 60_000);
+    expect(cache.size).toBe(500);
+    expect(cache.get("0")).toBeUndefined();
+    expect(cache.get("500")).toEqual({ i: 500 });
+  });
+
   it("uses the real clock by default", () => {
     const cache = createResponseCache();
     cache.set("a", { ok: true }, 60_000);

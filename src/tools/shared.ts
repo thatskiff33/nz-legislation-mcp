@@ -221,13 +221,13 @@ export const PermalinkSchema = z
   .string()
   .nullable()
   .describe(
-    "Stable, dated legislation.govt.nz link to exactly this version (use it in citations). Null for agency-published records.",
+    "Dated legislation.govt.nz link to exactly this version (use it in citations); it does not move when the law is amended. Null for agency-published records.",
   );
 
 /**
  * Dated website link for a version. Unlike the API's /latest/ link, it does not move when the law
- * is amended. It can stop working if PCO republishes the version under a new ID (see "Letters
- * after the version date" in docs/api-notes.md).
+ * is amended. It may stop working if a version is republished under a new ID (our reading, not
+ * confirmed by PCO: see "Letters after the version date" in docs/api-notes.md).
  */
 export function permalink(versionId: string): string | null {
   const parsed = parseVersionId(versionId);
@@ -235,8 +235,9 @@ export function permalink(versionId: string): string | null {
 }
 
 /**
- * The letters after the date in a version_id ("" if none or unparseable). They only keep IDs
- * unique: they do not show that another version shares the date, or which version is later.
+ * The letters after the date in a version_id ("" if none or unparseable). They are added to
+ * keep IDs unique, and are never read as showing that another version shares the date, or
+ * which version is later.
  */
 export function suffixOf(versionId: string): string {
   const parsed = parseVersionId(versionId);

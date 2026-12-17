@@ -45,6 +45,10 @@ describe("xmlErrors (the text download from the website)", () => {
       `otherwise read it on the official page: ${PAGE}`,
     );
     expect(xmlErrors.notFound("v1", PAGE).message).toContain(PAGE);
+    // A version corrected in place can come back under a lettered ID (docs/api-notes.md).
+    expect(xmlErrors.notFound("v1", PAGE).message).toContain(
+      "republished the version under a slightly different ID",
+    );
   });
 });
 

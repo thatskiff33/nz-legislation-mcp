@@ -61,6 +61,7 @@ interface Rendered {
   readonly found: ReadResult["found"];
   readonly text: ReadResult["text"];
   readonly outline: ReadResult["outline"];
+  readonly incomplete: ReadResult["incomplete"];
 }
 
 /**
@@ -104,7 +105,8 @@ async function readCached(
     doc.found === null
       ? doc
       : { ...doc, outline: [], matches: doc.matches.map((m) => ({ entry: m.entry, text: "" })) };
-  if (doc.found !== null) deps.textCache?.set(key, rendered, CACHE_TTL_MS.text);
+  // A read that failed part-way may have missed a later, live match: never keep it.
+  if (doc.found !== null && !doc.incomplete) deps.textCache?.set(key, rendered, CACHE_TTL_MS.text);
   return rendered;
 }
 

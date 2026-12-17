@@ -54,11 +54,11 @@ export interface Selected {
 
 /**
  * Fixed tie-break between versions that share a date: the higher letter wins
- * ("" < "A" < "B" < ... < "Z" < "AA"). This is not an order in time: PCO adds a letter only to
- * keep IDs unique (docs/api-notes.md), and nothing in an ID says which version is later. The
- * rule exists so the choice is the same whatever order the API lists the versions in. The
- * lettered version is preferred because, while PCO is replacing a version, the copy without
- * the letter is the one about to be deleted.
+ * ("" < "A" < "B" < ... < "Z" < "AA"). We do not read this as an order in time: a letter is
+ * added to keep IDs unique (docs/api-notes.md), and is not a reliable sign of which version is
+ * later. The rule exists so the choice is the same whatever order the API lists the versions
+ * in. The lettered version is preferred because, while a version is being replaced, the copy
+ * without the letter is the one about to be deleted.
  */
 function preferredSuffix(a: string, b: string): boolean {
   return a.length !== b.length ? a.length > b.length : a > b;
@@ -74,31 +74,40 @@ export function compareVersionDates(a: string, b: string): number {
   return dateA < dateB ? -1 : 1;
 }
 
-/** Picks a version per the selector. Notes explain any defaults or ambiguity. */
-export async function selectVersion(
-  args: SelectorArgs,
-  deps: { client: LegislationClient; logger: Logger; today: () => string },
-  signal: AbortSignal,
-): Promise<Selected> {
-  const { client, logger } = deps;
-  const notes: string[] = [];
-  if (args.version_id !== undefined) {
-    const record = await client.getVersion(args.version_id, { signal });
-    return { record, asAt: null, isLatest: null, notes };
-  }
-  const workId = args.work_id;
-  if (workId === undefined) {
-    // Unreachable through MCP (the input schema requires one identifier); kept for direct callers.
-    throw new ToolInputError("Provide exactly one of work_id or version_id.");
-  }
-  const asAt = args.as_at ?? deps.today();
-  if (args.as_at === undefined) notes.push(`as_at defaulted to today in New Zealand (${asAt}).`);
+interface Scan {
+  /** The newest version, by the tie-break. Undefined if no version could be read. */
+  readonly latestId: string | undefined;
+  /** The oldest version reached. */
+  readonly earliest: string | undefined;
+  readonly scanned: number;
+  /** The newest date on or before as_at, and every version with that date. */
+  readonly chosenDate: string | undefined;
+  readonly sameDay: readonly VersionRecord[];
+  /** True if the last page was read. */
+  readonly exhausted: boolean;
+  /** True if a version older than chosenDate was seen, so the same-date group is complete. */
+  readonly leftDate: boolean;
+  /** False if the pages did not describe one list: their totals differed. */
+  readonly consistent: boolean;
+}
 
-  // Scan newest-first. Once a version dated on or before as_at is found, collect every
-  // version with that same date (possibly spilling onto the next page). If there are several,
-  // nothing says which is later, so one is picked by a fixed tie-break (preferredSuffix) and a
-  // note names them all. "Latest" uses the same tie-break on the newest date, so API ordering
-  // cannot change either.
+/**
+ * Scans a work's versions newest-first. Once a version dated on or before as_at is found, it
+ * collects every version with that same date (possibly spilling onto the next page).
+ *
+ * The pages must describe one list. Each page is fetched, and cached, on its own, so a version
+ * published between two pages (or between the times two cached pages were read) shifts every
+ * older version down one place: a version can then be missed, or seen twice. A changed `total`
+ * shows this. An ordinary scan stops there, and the caller scans again with `fresh` set, which
+ * asks the API for every page; a fresh scan carries on regardless and reports the mismatch.
+ */
+async function scanHistory(
+  workId: string,
+  asAt: string,
+  { client, logger }: { client: LegislationClient; logger: Logger },
+  signal: AbortSignal,
+  fresh: boolean,
+): Promise<Scan> {
   let newestDate: string | undefined;
   let latestId: string | undefined;
   let earliest: string | undefined;
@@ -107,11 +116,18 @@ export async function selectVersion(
   const sameDay: VersionRecord[] = [];
   let exhausted = false;
   let leftDate = false;
+  let total: number | undefined;
+  let consistent = true;
   for (let page = 1; page <= MAX_HISTORY_PAGES; page += 1) {
     const response = await client.listVersions(
       { work_id: workId, sort: "desc", page, per_page: MAX_PER_PAGE },
-      { signal },
+      { signal, fresh },
     );
+    total ??= response.total;
+    if (response.total !== total) {
+      consistent = false;
+      if (!fresh) break;
+    }
     for (const version of response.results) {
       scanned += 1;
       const date = versionDate(version.version_id);
@@ -130,11 +146,12 @@ export async function selectVersion(
       }
       if (chosenDate === undefined && date <= asAt) chosenDate = date;
       if (chosenDate !== undefined) {
-        if (date === chosenDate) sameDay.push(version);
-        else {
+        if (date !== chosenDate) {
           leftDate = true;
           break;
         }
+        // A list that changed part-way can show one version on two pages.
+        if (!sameDay.some((seen) => seen.version_id === version.version_id)) sameDay.push(version);
       }
     }
     const lastPage =
@@ -143,6 +160,39 @@ export async function selectVersion(
     if (lastPage) exhausted = true;
     if (leftDate || lastPage) break;
   }
+  return { latestId, earliest, scanned, chosenDate, sameDay, exhausted, leftDate, consistent };
+}
+
+/** Picks a version per the selector. Notes explain any defaults or ambiguity. */
+export async function selectVersion(
+  args: SelectorArgs,
+  deps: { client: LegislationClient; logger: Logger; today: () => string },
+  signal: AbortSignal,
+): Promise<Selected> {
+  const notes: string[] = [];
+  if (args.version_id !== undefined) {
+    const record = await deps.client.getVersion(args.version_id, { signal });
+    return { record, asAt: null, isLatest: null, notes };
+  }
+  const workId = args.work_id;
+  if (workId === undefined) {
+    // Unreachable through MCP (the input schema requires one identifier); kept for direct callers.
+    throw new ToolInputError("Provide exactly one of work_id or version_id.");
+  }
+  const asAt = args.as_at ?? deps.today();
+  if (args.as_at === undefined) notes.push(`as_at defaulted to today in New Zealand (${asAt}).`);
+
+  // If several versions share the chosen date, we do not assume which is later: one is picked by
+  // a fixed tie-break (preferredSuffix) and a note names them all. "Latest" uses the same
+  // tie-break on the newest date, so API ordering cannot change either.
+  let scan = await scanHistory(workId, asAt, deps, signal, false);
+  if (!scan.consistent) scan = await scanHistory(workId, asAt, deps, signal, true);
+  if (!scan.consistent) {
+    notes.push(
+      `The version list of ${workId} changed while it was being read, so this choice may be out of date. Try again in a minute, or check with list_versions.`,
+    );
+  }
+  const { latestId, earliest, scanned, chosenDate, sameDay, exhausted, leftDate } = scan;
 
   const first = sameDay[0];
   if (first !== undefined) {
@@ -153,7 +203,7 @@ export async function selectVersion(
     }
     if (sameDay.length > 1) {
       notes.push(
-        `Several versions share the date ${String(chosenDate)} (${sameDay.map((v) => v.version_id).join(", ")}). A letter after the date only keeps IDs unique and does not show which version is later, so ${chosen.version_id} was used by a fixed rule (the highest letter). If the difference matters, read the others by version_id, or compare them with compare_versions.`,
+        `Several versions share the date ${String(chosenDate)} (${sameDay.map((v) => v.version_id).join(", ")}). A letter after the date is added to keep IDs unique and is not a reliable sign of which version is later, so ${chosen.version_id} was used by a fixed rule (the highest letter). If the difference matters, read the others by version_id, or compare them with compare_versions.`,
       );
     }
     if (!exhausted && !leftDate) {

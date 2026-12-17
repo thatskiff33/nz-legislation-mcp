@@ -77,6 +77,8 @@ export interface ReadResult {
   /** The preferred match: the first that is not repealed, else the first. Null if none. */
   readonly found: OutlineEntry | null;
   readonly text: string | null;
+  /** True if the XML stopped being readable part-way; what was matched before then is kept. */
+  readonly incomplete: boolean;
 }
 
 /**
@@ -698,5 +700,6 @@ export async function readLegislation(
     matches: state.matches,
     found: preferred?.entry ?? null,
     text: preferred?.text ?? null,
+    incomplete: state.parseError !== undefined,
   };
 }

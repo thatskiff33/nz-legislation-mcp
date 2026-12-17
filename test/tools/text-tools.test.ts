@@ -276,7 +276,30 @@ describe("get_provision_text", () => {
     expect(s24.notes.join(" ")).toContain("has been repealed");
   });
 
-  it("reuses rendered text from the optional cache when paging", async () => {
+  it("does not keep text from a document that stopped being readable part-way", async () => {
+    // The XML breaks inside the live section 5. What could be read is returned, but its text may
+    // be damaged or a later match missed, so it must not be kept for an hour.
+    const broken =
+      '<act><body><prov deletion-status="repealed"><label>5</label><heading>Old</heading></prov>' +
+      "<prov><label>5</label><heading>New</heading><prov.body><<</prov.body></prov></body></act>";
+    const id = "act_public_2099_9_en_2099-01-01";
+    let downloads = 0;
+    const base = deps([versionRecord(id), versionRecord(id)], "x", { [id]: broken });
+    const counting: typeof base.deps.xml = (versionId, s) => {
+      downloads += 1;
+      return base.deps.xml(versionId, s);
+    };
+    const cache = createTextCache();
+    const d = { ...base.deps, xml: counting, textCache: cache };
+    for (let i = 0; i < 2; i += 1) {
+      const out = await getProvisionText.run({ version_id: id, section: "5" }, d, signal);
+      expect(out.provision).toMatchObject({ label: "5", heading: "New", repealed: false });
+    }
+    expect(downloads).toBe(2);
+    expect(cache.size).toBe(0);
+  });
+
+  it("reuses rendered text from the cache when paging", async () => {
     let downloads = 0;
     const base = deps([versionRecord(V2014), versionRecord(V2014)], "x", { [V2014]: WAITANGI });
     const counting: typeof base.deps.xml = (versionId, s) => {
@@ -630,7 +653,7 @@ describe("version safety and truncation (issue #40)", () => {
   });
 
   it("compares versions that share a date either way round, with a note", async () => {
-    // A letter after the date does not say which version came first (PCO, 17 Dec 2026).
+    // A letter after the date is not read as an order in time (docs/api-notes.md).
     const V2014B = `${WORK}_en_2014-01-01B`;
     for (const [fromId, toId] of [
       [V2014B, V2014],
@@ -648,8 +671,44 @@ describe("version safety and truncation (issue #40)", () => {
       expect(out).toMatchObject({ same_version: false, changed: true });
       const notes = out.notes.join(" ");
       expect(notes).toContain(`Both versions have the same date (${fromId} and ${toId})`);
-      expect(notes).toContain("does not show which version came first");
+      expect(notes).toContain("is not a reliable sign of which version came first");
     }
+  });
+
+  it("does not call a provision added or repealed between versions that share a date", async () => {
+    const V2014B = `${WORK}_en_2014-01-01B`;
+    const without6A = WAITANGI.replace(/<prov [^>]*><label[^>]*>6A<\/label>[\s\S]*?<\/prov>/u, "");
+    for (const [fromId, toId] of [
+      [V2014B, V2014],
+      [V2014, V2014B],
+    ] as const) {
+      const { deps: d } = deps([versionRecord(fromId), versionRecord(toId)], "x", {
+        [V2014]: without6A,
+        [V2014B]: WAITANGI,
+      });
+      const out = await compareVersions.run(
+        { work_id: WORK, section: "6A", from_version_id: fromId, to_version_id: toId },
+        d,
+        signal,
+      );
+      const notes = out.notes.join(" ");
+      // The same words whichever way round the two are given.
+      expect(notes).toContain(`section 6A is in ${V2014B} but not in ${V2014}.`);
+      expect(notes).not.toMatch(/earlier version|later version|was added|repealed or renumbered/u);
+    }
+  });
+
+  it("gives no same-date note when both sides are one version", async () => {
+    const { deps: d } = deps([versionRecord(V2014), versionRecord(V2014)], "x", {
+      [V2014]: WAITANGI,
+    });
+    const out = await compareVersions.run(
+      { work_id: WORK, section: "2", from_version_id: V2014, to_version_id: V2014 },
+      d,
+      signal,
+    );
+    expect(out.same_version).toBe(true);
+    expect(out.notes.join(" ")).not.toContain("have the same date");
   });
 
   it("explains a capped schedule listing", async () => {

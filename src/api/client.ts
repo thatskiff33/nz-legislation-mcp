@@ -50,6 +50,8 @@ export interface QuotaSnapshot {
 export interface CallOptions {
   /** Aborts this caller's wait (e.g. MCP request cancellation). */
   readonly signal?: AbortSignal | undefined;
+  /** Ask the API even if a cached copy exists (the fresh result replaces the cached one). */
+  readonly fresh?: boolean | undefined;
 }
 
 export interface ClientOptions {
@@ -76,12 +78,14 @@ export interface ClientOptions {
 
 /**
  * Cache lifetimes (used unless the cache is turned off). The API is a live view that changes
- * through the day as PCO publishes, so a lifetime is also the longest a result can lag it.
+ * through the day as legislation is published, so a lifetime is also the longest a result can
+ * lag it.
  *
  *  - `search` and `versions` (a work's version list) decide what counts as the latest version,
  *    so they are kept for the shortest time.
  *  - `version` (one dated version's record) and `text` (provision text rendered from one dated
- *    version's XML) describe a fixed version, which changes only if PCO corrects it in place.
+ *    version's XML) describe a fixed version. Its text changes only if the version is corrected
+ *    in place; the status fields in its record describe today.
  */
 export const CACHE_TTL_MS = {
   search: 10 * 60 * 1000,
@@ -91,9 +95,9 @@ export const CACHE_TTL_MS = {
 } as const;
 
 /**
- * Added to a 404 for a version_id. When PCO corrects a version in place, it can come back under
- * an ID with a letter after the date, and the ID without the letter stops working (PCO email,
- * 17 December 2026; see docs/api-notes.md).
+ * Added to a 404 for a version_id. Our reading of PCO's email of 17 December 2026 (not something
+ * PCO said): when a version is corrected in place it can come back under an ID with a letter
+ * after the date, and the ID without the letter then stops working. See docs/api-notes.md.
  */
 const VERSION_NOT_FOUND_HINT =
   " If this version_id worked before, PCO may have republished the version under a slightly different ID (a letter added after the date, such as 2025-11-27B): list_versions shows the current IDs.";
@@ -214,14 +218,14 @@ export class LegislationClient {
     schema: z.ZodType<T>,
     ttlMs: number,
     what: string,
-    { signal }: CallOptions,
+    { signal, fresh }: CallOptions,
     notFoundHint = "",
   ): Promise<T> {
     if (signal?.aborted === true) throw apiErrors.cancelled();
     const url = buildApiUrl(path, query);
     const key = url.toString();
 
-    const cached = this.#cache?.get(key);
+    const cached = fresh === true ? undefined : this.#cache?.get(key);
     if (cached !== undefined) return cached as T;
 
     // The shared request is bounded by the client's own budget; a caller's signal only

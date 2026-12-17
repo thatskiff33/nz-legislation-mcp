@@ -627,6 +627,56 @@ describe("coalescing and caching", () => {
     });
   });
 
+  it("refetches searches and version lists after 10 minutes, a version record after an hour", async () => {
+    let now = 0;
+    const cache = new MemoryCache(10, () => now);
+    const [list, record, found] = [
+      fixture("work-versions-page1"),
+      fixture("version-latest"),
+      fixture("search-works"),
+    ];
+    const { c, fake } = client(
+      [json(list), json(record), json(found), json(list), json(found), json(record)],
+      { cache },
+    );
+    const work = { work_id: "act_public_2007_97" };
+    const all = async (): Promise<void> => {
+      await c.listVersions(work);
+      await c.getVersion(VERSION_ID);
+      await c.searchWorks(search);
+    };
+    await all();
+    expect(fake.calls).toHaveLength(3);
+    now = 10 * 60_000 - 1;
+    await all();
+    expect(fake.calls).toHaveLength(3);
+    now = 10 * 60_000;
+    await all();
+    expect(fake.calls).toHaveLength(5);
+    expect(fake.calls[3]?.url).toContain("/v0/works/act_public_2007_97/versions/");
+    expect(fake.calls[4]?.url).toContain("/v0/works/?");
+    now = 60 * 60_000 - 1;
+    await c.getVersion(VERSION_ID);
+    expect(fake.calls).toHaveLength(5);
+    now = 60 * 60_000;
+    await c.getVersion(VERSION_ID);
+    expect(fake.calls).toHaveLength(6);
+    expect(fake.calls[5]?.url).toContain(`/v0/versions/${VERSION_ID}/`);
+  });
+
+  it("asks the API again for a fresh read, and keeps the fresh result", async () => {
+    const list = fixture("work-versions-page1");
+    const { c, fake } = client([json(list), json(list)], { cache: new MemoryCache(10) });
+    const work = { work_id: "act_public_2007_97" };
+    await c.listVersions(work);
+    await c.listVersions(work);
+    expect(fake.calls).toHaveLength(1);
+    await c.listVersions(work, { fresh: true });
+    expect(fake.calls).toHaveLength(2);
+    await c.listVersions(work);
+    expect(fake.calls).toHaveLength(2);
+  });
+
   it("serves from the memory cache until the TTL passes", async () => {
     let now = 0;
     const cache = new MemoryCache(10, () => now);

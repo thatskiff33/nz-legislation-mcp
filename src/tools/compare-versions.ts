@@ -162,6 +162,7 @@ export const compareVersions = defineTool({
     ];
     const what = describeTarget(args.section, args.schedule);
     const same = fromId === toId;
+    const sameDate = !same && order === 0;
 
     const target = {
       section: args.section,
@@ -179,14 +180,22 @@ export const compareVersions = defineTool({
     }
     if (same)
       notes.push("Both dates resolve to the same version, so nothing changed between them.");
-    if (!same && order === 0)
+    if (sameDate)
       notes.push(
-        `Both versions have the same date (${fromId} and ${toId}). A letter after the date only keeps IDs unique and does not show which version came first, so read the diff as the differences between the two, not as a change over time.`,
+        `Both versions have the same date (${fromId} and ${toId}). A letter after the date is added to keep IDs unique and is not a reliable sign of which version came first, so read the diff as the differences between the two, not as a change over time.`,
       );
     if (before.found === null)
-      notes.push(`${what} does not exist in the earlier version (it was added).`);
+      notes.push(
+        sameDate
+          ? `${what} is in ${toId} but not in ${fromId}.`
+          : `${what} does not exist in the earlier version (it was added).`,
+      );
     if (after.found === null)
-      notes.push(`${what} does not exist in the later version (it was repealed or renumbered).`);
+      notes.push(
+        sameDate
+          ? `${what} is in ${fromId} but not in ${toId}.`
+          : `${what} does not exist in the later version (it was repealed or renumbered).`,
+      );
 
     const split = (text: string | null): string[] => (text === null ? [] : text.split("\n"));
     const lines = diffLines(split(before.text), split(after.text));

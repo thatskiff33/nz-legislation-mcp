@@ -28,7 +28,7 @@ Unofficial MCP server for the New Zealand Legislation API (PCO, `api.legislation
 - Every external input is parsed with a schema at the boundary.
 - stdout is reserved for the MCP stdio protocol. Log to stderr only.
 - Pin GitHub Actions by full commit SHA. New runtime dependencies need a justification in the PR.
-- Response caching is in memory and per process only, with the short fixed lifetimes in `CACHE_TTL_MS` (`src/api/client.ts`). PCO confirmed by email on 17 December 2026 that caching API responses is acceptable (issue #3, `docs/api-notes.md`). Writing responses to disk, sharing a cache between users or processes, or longer lifetimes need a new owner decision.
+- Response caching is in memory and per process only, with the short fixed lifetimes in `CACHE_TTL_MS` (`src/api/client.ts`). PCO confirmed by email on 17 December 2026 that it has no concerns with caching responses (issue #3, `docs/api-notes.md`). One process has one cache, so in HTTP mode it serves every account the operator admits. Writing responses to disk, sharing a cache between processes, or longer lifetimes need a new owner decision.
 - Remote (non-localhost) HTTP mode requires OAuth 2.1 (issue #8).
 
 ## Style

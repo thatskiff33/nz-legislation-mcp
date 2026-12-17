@@ -1,10 +1,10 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeFetch, status } from "./api/fake-fetch.js";
+import { fakeFetch, json, status } from "./api/fake-fetch.js";
 import { DUMMY_KEY } from "./dummy-key.js";
 import { describe, expect, it, vi } from "vitest";
-import { defaultIo, main, runCli, type MainIo } from "../src/main.js";
+import { buildDeps, defaultIo, main, runCli, type MainIo } from "../src/main.js";
 
 const KEY = DUMMY_KEY;
 
@@ -53,11 +53,30 @@ describe("main", () => {
     expect([...t.handlers.keys()].sort()).toEqual(["SIGINT", "SIGTERM"]);
   });
 
-  it("serves without a cache when it is turned off", () => {
+  it("serves and logs when the cache is turned off", () => {
     const t = io({ LEGISLATION_NZ_API_KEY: KEY, LEGISLATION_NZ_CACHE: "off" });
     expect(main(t.value)).toBeUndefined();
     expect(t.factories[0]?.()).toBeTruthy();
     expect(t.stderr.join("")).toContain('"cache":"off"');
+  });
+
+  it("caches by default, and not at all when the cache is turned off", async () => {
+    const id = "act_public_2007_97_en_2026-09-04";
+    const record = { work_id: "act_public_2007_97", version_id: id, title: "T", formats: [] };
+    for (const [env, fetches, textCache] of [
+      [{}, 1, true],
+      [{ LEGISLATION_NZ_CACHE: "memory" }, 1, true],
+      [{ LEGISLATION_NZ_CACHE: "off" }, 2, false],
+    ] as const) {
+      const fake = fakeFetch(json(record), json(record));
+      vi.stubGlobal("fetch", fake.fn);
+      const deps = buildDeps({ LEGISLATION_NZ_API_KEY: KEY, ...env }, () => undefined);
+      await deps.client.getVersion(id);
+      await deps.client.getVersion(id);
+      expect(fake.calls, JSON.stringify(env)).toHaveLength(fetches);
+      expect(deps.textCache !== undefined, JSON.stringify(env)).toBe(textCache);
+    }
+    vi.unstubAllGlobals();
   });
 
   it("uses the process by default (no key in this test environment)", () => {

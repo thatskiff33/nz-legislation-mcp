@@ -17,7 +17,12 @@ import {
 } from "../../src/tools/shared.js";
 import { fixture } from "../fixtures.js";
 import { json, status } from "../api/fake-fetch.js";
-import { deps, signal, versionsPage } from "./harness.js";
+import { createResponseCache } from "../../src/api/cache.js";
+import { LegislationClient } from "../../src/api/client.js";
+import { silentLogger } from "../../src/logger.js";
+import { Secret } from "../../src/secret.js";
+import { selectVersion } from "../../src/tools/versions.js";
+import { deps, signal, TEST_KEY, versionsPage } from "./harness.js";
 
 const WORK = "act_public_2007_97";
 
@@ -156,7 +161,7 @@ describe("get_legislation", () => {
       const notes = out.notes.join(" ");
       expect(notes).toContain("Several versions share the date 2008-04-01");
       // The letter is a tie-break, never described as the later version of the day.
-      expect(notes).toContain("does not show which version is later");
+      expect(notes).toContain("is not a reliable sign of which version is later");
       expect(notes).toContain(`${WORK}_en_2008-04-01B was used by a fixed rule`);
       expect(notes).not.toContain("last of the day");
     }
@@ -181,7 +186,7 @@ describe("get_legislation", () => {
     expect(out).toMatchObject({ version_id: `${WORK}_en_2026-09-04`, is_latest_version: true });
   });
 
-  it("warns when the scan cap may have cut off a same-day group", async () => {
+  it("warns when the scan cap may have cut off a same-date group", async () => {
     const pages = Array.from({ length: 20 }, (_, i) =>
       json(
         versionsPage(
@@ -197,7 +202,7 @@ describe("get_legislation", () => {
     expect(out.notes.join(" ")).toContain("only scanned to 2000 versions");
   });
 
-  it("collects same-day versions that spill onto the next page", async () => {
+  it("collects same-date versions that spill onto the next page", async () => {
     const page1 = versionsPage(
       WORK,
       [...Array.from({ length: 99 }, () => "2030-01-01"), "2008-04-01"],
@@ -540,7 +545,7 @@ describe("compareVersionDates", () => {
 
 describe("letters after a version date", () => {
   it("resolves a lettered version with no same-date sibling, without a note", async () => {
-    // The usual case (PCO, 17 Dec 2026): the letter is left over and no other version shares the date.
+    // 11 of the 12 lettered versions of the Income Tax Act 2007 were like this on 18 Dec 2026.
     const { deps: d } = deps([
       json(versionsPage(WORK, ["2026-06-06B", "2025-11-27B", "2025-11-13B", "2025-10-22"])),
     ]);
@@ -555,7 +560,89 @@ describe("letters after a version date", () => {
   });
 
   it("says so in list_versions", () => {
-    expect(listVersions.description).toContain("only keeps IDs unique");
+    expect(listVersions.description).toContain("is added to keep IDs unique");
+  });
+});
+
+describe("a version list that changes while it is read", () => {
+  const many = (date: string, count: number): string[] => Array.from({ length: count }, () => date);
+
+  it("reads the list again when two pages disagree, so no version is missed", async () => {
+    // Page 1 is from after a publication (total 151) and page 2 from before it (total 150):
+    // the version that moved from place 100 to place 101 is on neither.
+    const { deps: d, fake } = deps([
+      json(versionsPage(WORK, many("2030-01-01", 100), 151, 1)),
+      json(versionsPage(WORK, ["2011-04-17", "2011-04-10"], 150, 2)),
+      json(versionsPage(WORK, many("2030-01-01", 100), 151, 1)),
+      json(versionsPage(WORK, ["2011-04-19", "2011-04-17", "2011-04-10"], 151, 2)),
+    ]);
+    const out = await getLegislation.run({ work_id: WORK, as_at: "2011-04-19" }, d, signal);
+    expect(out.version_id).toBe(`${WORK}_en_2011-04-19`);
+    expect(out.notes.join(" ")).not.toContain("changed while it was being read");
+    expect(fake.calls).toHaveLength(4);
+  });
+
+  it("says so, and counts a version once, if the list is still changing on the second read", async () => {
+    const page1 = [...many("2030-01-01", 99), "2011-04-19"];
+    const { deps: d, fake } = deps([
+      json(versionsPage(WORK, page1, 150, 1)),
+      json(versionsPage(WORK, ["2011-04-19", "2011-04-17"], 151, 2)),
+      json(versionsPage(WORK, page1, 151, 1)),
+      json(versionsPage(WORK, ["2011-04-19", "2011-04-17"], 152, 2)),
+    ]);
+    const out = await getLegislation.run({ work_id: WORK, as_at: "2011-04-19" }, d, signal);
+    expect(out.version_id).toBe(`${WORK}_en_2011-04-19`);
+    const notes = out.notes.join(" ");
+    expect(notes).toContain(`The version list of ${WORK} changed while it was being read`);
+    // The version shown on both pages is one version, not two sharing a date.
+    expect(notes).not.toContain("Several versions share the date");
+    expect(fake.calls).toHaveLength(4);
+  });
+
+  it("is not caught out by cached pages of different ages", async () => {
+    // 150 versions, one a day, newest first. Each page is cached on its own clock.
+    const day = (n: number): string =>
+      new Date(Date.UTC(2020, 0, 1 + n)).toISOString().slice(0, 10);
+    let ids = Array.from({ length: 150 }, (_, i) => `${WORK}_en_${day(149 - i)}`);
+    let now = 0;
+    let calls = 0;
+    const fetchPages = ((input: URL) => {
+      calls += 1;
+      const page = Number(input.searchParams.get("page"));
+      const results = ids
+        .slice((page - 1) * 100, page * 100)
+        .map((version_id) => ({ work_id: WORK, version_id, title: "T", formats: [] }));
+      return Promise.resolve(
+        new Response(JSON.stringify({ results, page, per_page: 100, total: ids.length })),
+      );
+    }) as unknown as typeof fetch;
+    const client = new LegislationClient({
+      apiKey: new Secret(TEST_KEY),
+      timeoutMs: 1000,
+      cache: createResponseCache(() => now),
+      fetch: fetchPages,
+      now: () => now,
+    });
+    const d = { client, logger: silentLogger, today: () => "2020-06-30" };
+    const hundredth = String(ids[99]);
+    const asAt = hundredth.slice(-10);
+
+    // 0 min: a "latest" call caches page 1 only.
+    await selectVersion({ work_id: WORK }, d, signal);
+    // 9 min: a historical call reads page 1 from the cache and caches page 2.
+    now = 9 * 60_000;
+    const before = await selectVersion({ work_id: WORK, as_at: asAt }, d, signal);
+    expect(before.record.version_id).toBe(hundredth);
+    expect(calls).toBe(2);
+    // A new version is published: every older version moves down one place.
+    ids = [`${WORK}_en_2020-06-01`, ...ids];
+    // 11 min: page 1 has expired and is fetched; page 2 is still the copy from 9 min.
+    now = 11 * 60_000;
+    const after = await selectVersion({ work_id: WORK, as_at: asAt }, d, signal);
+    expect(after.record.version_id).toBe(hundredth);
+    expect(after.notes).toEqual([]);
+    // One fetch of page 1, then the mismatch, then both pages again from the API.
+    expect(calls).toBe(5);
   });
 });
 

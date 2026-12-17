@@ -7,10 +7,11 @@
  * Segments never contain underscores, so `_` is a safe separator. Agency-harvested records
  * carry a `~` prefix on year, number and/or date: those values are provisional and may change.
  *
- * The suffix is one or more letters PCO adds only to keep IDs unique when two versions share a
- * date at the moment one is added. It carries no other meaning: most lettered versions are the
- * only version of their date, and a letter does not make a version the later one (PCO email,
- * 17 December 2026; see docs/api-notes.md).
+ * The suffix is one or more letters, added to keep IDs unique when two versions share a date at
+ * the moment one is added (PCO email, 17 December 2026). Our design choice from that: a letter
+ * is never read as an order in time, or as a sign that another version shares the date. In a
+ * check of one Act on 18 December 2026, 11 of 12 lettered versions were the only version of
+ * their date. See docs/api-notes.md.
  */
 import {
   ID_LANGUAGE,
