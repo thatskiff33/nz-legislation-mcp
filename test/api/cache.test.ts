@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { Coalescer, MemoryCache } from "../../src/api/cache.js";
+import {
+  Coalescer,
+  createResponseCache,
+  MemoryCache,
+  RESPONSE_CACHE_MAX_CHARS,
+} from "../../src/api/cache.js";
 
 describe("MemoryCache", () => {
   it("expires entries after their TTL", () => {
@@ -131,6 +136,31 @@ describe("MemoryCache with a size budget", () => {
     const cache = new MemoryCache(2);
     cache.set("a", "x".repeat(1000), 1000);
     expect(cache.weight).toBe(0);
+  });
+});
+
+describe("the response cache", () => {
+  it("stays within its size budget, weighing responses by their JSON length", () => {
+    let now = 0;
+    const cache = createResponseCache(() => now);
+    // Each response is about a tenth of the budget, so about ten fit.
+    const response = (i: number) => ({ id: i, text: "x".repeat(RESPONSE_CACHE_MAX_CHARS / 10) });
+    for (let i = 0; i < 25; i += 1) {
+      cache.set(String(i), response(i), 1000);
+      expect(cache.weight).toBeLessThanOrEqual(RESPONSE_CACHE_MAX_CHARS);
+    }
+    expect(cache.size).toBe(9);
+    expect(cache.get("24")).toEqual(response(24));
+    expect(cache.get("0")).toBeUndefined();
+    now += 1001;
+    expect(cache.get("24")).toBeUndefined();
+  });
+
+  it("uses the real clock by default", () => {
+    const cache = createResponseCache();
+    cache.set("a", { ok: true }, 60_000);
+    expect(cache.get("a")).toEqual({ ok: true });
+    expect(cache.weight).toBe(JSON.stringify({ ok: true }).length);
   });
 });
 

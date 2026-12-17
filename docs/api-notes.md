@@ -4,6 +4,7 @@ Facts the design relies on, with their sources and as-at dates. Update this file
 
 - **API version:** v0. The developer page calls it "a version 0 beta" and says "Feedback from your real-world use of version 0 will directly shape version 1". The API documentation calls it "Version Zero". Expect breaking changes.
 - **Live probe date:** 2 November 2026, using the owner's key. The saved probe made 19 requests to the API (18 with the owner's key, 1 without a key) and 1 XML download. The last saved response headers (file 09, the 15th request) showed 9,993 of 10,000 requests remaining; headers for the 4 later search requests were not saved.
+- **Second live probe:** 18 December 2026, from the owner's self-hosted server with the owner's key: 19 API requests (ETag revalidation, and the full version list of the Income Tax Act 2007), plus requests without a key to `www.legislation.govt.nz` (an ID redirect, dated pages and XML downloads). Nothing from it was saved as a fixture.
 - **Fixtures:** `test/fixtures/api/` holds responses from that probe (searches by type, version lists and records, and errors). They contain public API data only, with no keys or personal information.
 - **Key format:** not recorded. The probe kept the key out of every saved file, so its character set and length are unknown here. `KEY_CHARSET` in `src/config.ts` therefore stays broad (printable ASCII without spaces, quotes or backslashes) until PCO's format is known.
 
@@ -21,7 +22,32 @@ Source: <https://www.legislation.govt.nz/learn-more/legislation-data/api-terms-o
 | 14 and 15     | 10,000 requests per key per day (reset at midnight NZ time). 2,000 requests per IP per 5 minutes. A higher limit for a key can be requested from PCO.                                                                                                                                                                                                                                  | Distinct handling of 429 (daily quota) and 403 (IP burst), and quota reporting.                                                                                                                                                                                                             |
 | 18, 23 and 25 | The API may be unavailable from time to time. PCO may end the API for everyone or for one user at any time, and may change the terms at any time.                                                                                                                                                                                                                                      | Contract tests and nightly drift checks.                                                                                                                                                                                                                                                    |
 
-**Caching: open question.** The terms do not mention caching (the owner checked clauses 1 to 27 of the live terms on 7 November 2026). Clause 11 allows reproduction of the data, but whether temporary caching is acceptable is not confirmed. The owner emailed the question to PCO on 7 November 2026, and no reply had been received as at 7 November 2026 (tracked in #3). Owner decision: response caching ships disabled by default until PCO confirms in writing that it is allowed.
+**Caching: confirmed acceptable.** The terms do not mention caching (the owner checked clauses 1 to 27 of the live terms on 7 November 2026). The owner emailed the question to PCO on 7 November 2026, proposing an in-memory, per-process cache: up to 1 hour for dated version records, version lists and provision text extracted from a version's XML, and up to 10 minutes for search results. PCO replied by email on 17 December 2026 (summarised here, not quoted):
+
+- PCO has no concerns with caching API responses, technically or under the terms of use.
+- How much to cache is the developer's decision. It trades faster responses and fewer requests (which helps to stay under the rate limits) against possibly stale data.
+- The API is a live view that changes throughout the day as things are published.
+
+Design consequence: response caching is on by default (`LEGISLATION_NZ_CACHE=off` turns it off). It is tracked in #3.
+
+## Caching
+
+The cache is held in the memory of the server process only. Nothing is written to disk or shared between processes, and it is gone when the process stops. Lifetimes are fixed (`CACHE_TTL_MS` in `src/api/client.ts`), and an entry is served until its lifetime ends without asking the API again, so a lifetime is also the longest a result can be behind the live API.
+
+| Cached                                                        | Lifetime   | Why                                                                                                                                                                                                                                                                                             |
+| ------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Search results (`GET /v0/works/`)                             | 10 minutes | They change as PCO publishes. As proposed to PCO.                                                                                                                                                                                                                                               |
+| A work's version list (`GET /v0/works/{work_id}/versions/`)   | 10 minutes | The list decides which version is the latest, and which was current "as at" a date. This is shorter than the 1 hour proposed to PCO, so a newly published version shows sooner, and a list read part-way through a replace publish (see "Letters after the version date") is not kept for long. |
+| One dated version's record (`GET /v0/versions/{version_id}/`) | 1 hour     | It describes one fixed version. Its status fields describe today, so they can be up to an hour old. As proposed to PCO.                                                                                                                                                                         |
+| Provision text rendered from one dated version's XML          | 1 hour     | It changes only if PCO corrects that version in place. As proposed to PCO.                                                                                                                                                                                                                      |
+
+- **Bounds:** at most 500 API responses and 8,000,000 characters of JSON, and at most 50 rendered provisions and 32,000,000 characters. Least recently used entries are dropped first.
+- **Not cached:** the XML itself. `get_table_of_contents` and `compare_versions` read the XML again on every call; only their API lookups are cached.
+- **ETag revalidation is not used.** It works: on 18 December 2026 a request with `If-None-Match` set to a response's weak ETag returned `304` with an empty body, for a version record and for a version list (7 of 7 attempts), and the ETag was the same on repeated requests. It was not adopted because it would save little:
+  - A revalidation is still a round trip to the API for every call, and API responses are small (552 characters for a version record, 55,381 for a 100-item version list).
+  - The large downloads are the XML files on `www.legislation.govt.nz`. On 18 December 2026 they were sent with `Cache-Control: no-cache` and no `ETag` or `Last-Modified`, so they cannot be revalidated.
+  - Whether a `304` counts against the daily quota could not be measured (see "Response headers").
+  - What would change this: `304` responses being exempt from the rate limits, or validators on the XML downloads.
 
 ## Endpoints (observed)
 
@@ -30,7 +56,7 @@ Base `https://api.legislation.govt.nz`. Authentication is the `X-Api-Key` header
 | Endpoint                                                 | Observed behaviour                                                                                                                                                                                               |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /v0/works/`                                         | Search. `page`, `per_page` (max 100). Response `{results, page, per_page, total}`.                                                                                                                               |
-| `GET /v0/works/{work_id}/versions/`                      | Version history. Paging works with `page` and `per_page=100` (undocumented). `sort=asc` and `sort=desc` both work. The Income Tax Act 2007 had 206 versions on 2 Nov 2026.                                       |
+| `GET /v0/works/{work_id}/versions/`                      | Version history. Paging works with `page` and `per_page=100` (undocumented). `sort=asc` and `sort=desc` both work. The Income Tax Act 2007 had 206 versions on 2 Nov 2026 and on 18 Dec 2026.                    |
 | `GET /v0/versions/{version_id}/`                         | One version's metadata and format links.                                                                                                                                                                         |
 | `/api/rss/search/`, `/api/rss/works/{work_id}/versions/` | Listed in the OpenAPI spec, but `/api/rss/search/` returned 404 with the owner's key on 2 Nov 2026. Out of scope.                                                                                                |
 | OpenAPI spec                                             | OpenAPI 3.0.1, embedded in the docs page (the Download link is generated in the browser and has no fixed URL). Snapshot of 2 Nov 2026 in `spec/legislation-api-v0.openapi.json`. All enums match our vocabulary. |
@@ -41,7 +67,11 @@ Base `https://api.legislation.govt.nz`. Authentication is the `X-Api-Key` header
 - **`publisher` appears in search results** but not in the documented response (it is documented only as a filter). It was `null` for Acts and populated for secondary legislation.
 - **The versions list returns fewer fields than documented.** For an Act (`act_public_2007_97`), items omit `act_classification`, which the spec lists. Schemas must treat these fields as optional.
 - **`page` and `per_page` work on the versions endpoint** and appear in its response, but the spec lists only `sort` as a request parameter.
-- **Same-day version suffixes:** for example `act_public_2007_97_en_2025-05-29B`. Across all 206 versions of the Income Tax Act 2007 (checked 2 Nov 2026) only one date has two versions. A version list produced on 2 Nov 2026 placed `2008-04-01B` before `2008-04-01` in newest-first order; this was not captured in a raw API response. The server therefore treats the highest suffix as the last version of that day. **To confirm with PCO.** Most `B` versions have no unsuffixed sibling.
+- **Letters after the version date (dedupe letters):** for example `act_public_2007_97_en_2025-11-27B`. PCO explained by email on 17 December 2026 (summarised here, not quoted) that most of these letters come from a known problem that is not yet fixed. A "replace publish" (correcting a version's content without publishing a new version) reaches the API from PCO's publishing system as a delete and an add at the same moment, in random order. About half the time the add arrives first, so two versions briefly share a `version_date` and a letter is added to keep the IDs apart. Seconds later the delete removes the copy without the letter. One version is left, with a letter it does not need. IDs are always unique, but unneeded letters are building up.
+  - **Design consequence:** a letter only keeps IDs unique. The server never reads it as "a later version on the same day", and never assumes that a version without the letter exists for that date.
+  - **Observed, 18 Dec 2026:** of the 206 versions of the Income Tax Act 2007, 12 had a letter (all `B`), and 11 of those were the only version of their date. One date had two versions, `2008-04-01` and `2008-04-01B`, and the API listed `2008-04-01B` first in newest-first order (raw API response). They are different documents with the same `date.as.at`: the XML root of `2008-04-01` has `stage="in-force"` (38,306,524 bytes) and that of `2008-04-01B` has `stage="reprint"` (41,410,585 bytes).
+  - **When several versions share a date,** nothing in the IDs says which is later. The server picks the one with the highest letter as a fixed tie-break, so its choice does not depend on the order the API lists them in, and adds a note that names them all. The lettered one is preferred because, during a replace publish, the copy without the letter is the one about to be deleted. `compare_versions` accepts two versions of one date in either order, with a note that the diff is not a change over time.
+  - **A `version_id` can stop working (our reading of PCO's explanation, not something PCO said):** when the add arrives first, the corrected version ends up under the lettered ID and the ID without the letter is deleted. A `version_id` saved before then returns 404, and so does its dated website link. Consistent with this, on 18 Dec 2026 `https://www.legislation.govt.nz/act/public/2007/97/en/2025-11-27B/` returned 200 and the same address without the `B` returned 404. The server's 404 message for a version therefore points to `list_versions`. With the cache on, a version list read during the few seconds of a replace publish can be served for up to 10 minutes.
 - **The latest version's format links use the `/latest/` alias,** for example `.../2007/97/en/latest.xml`. Historical versions use dated links, for example `.../2010-04-01.xml`. To cite a fixed version, build the dated URL from the `version_id`.
 - `pdf_original_scan` links point to `.../{date}/official_scan.pdf`.
 
@@ -56,15 +86,20 @@ Base `https://api.legislation.govt.nz`. Authentication is the `X-Api-Key` header
 
 ## Response headers
 
-- `x-ratelimit-limit: 10000`, `x-ratelimit-remaining`, and `x-ratelimit-reset` (a Unix timestamp; midnight NZ time). These are present on 200 responses but were not seen on 401 or 404.
-- `cache-control: max-age=0, private, must-revalidate`, and a weak `etag`. Served through nginx behind CloudFront. HSTS is enabled.
+- `x-ratelimit-limit: 10000`, `x-ratelimit-remaining`, and `x-ratelimit-reset` (a Unix timestamp; midnight NZ time). These are present on 200 responses (and on 304 responses, 18 Dec 2026) but were not seen on 401 or 404.
+- **`x-ratelimit-remaining` did not move on 18 December 2026.** It read `9999` on all 19 responses of the second probe, over about 35 minutes (12 with status 200, 7 with status 304). On 2 November 2026 it fell as requests were made. `get_api_quota` reports the last value seen, so it can overstate what is left. **To raise with PCO.**
+- `cache-control: max-age=0, private, must-revalidate`, a weak `etag`, and `vary: Accept, X-Requested-With`. A request with a matching `If-None-Match` returns `304` (18 Dec 2026). Served through nginx behind CloudFront. HSTS is enabled.
 
 ## Legislation text (XML)
 
 - XML, HTML and PDF formats are served from `https://www.legislation.govt.nz`. **No API key is needed, so the key is never sent there.** The key goes only to `api.legislation.govt.nz`.
-- **Documents are large.** The Income Tax Act 2007, as at 2010-04-01, is 15.2 MB (15,214,525 bytes) of XML. The XML pipeline must stream, enforce byte caps, and not build a full DOM.
+- **Documents are large.** The Income Tax Act 2007, as at 2010-04-01, is 15.2 MB (15,214,525 bytes) of XML, and its two 2008-04-01 documents are 38.3 MB and 41.4 MB (18 Dec 2026). The XML pipeline must stream, enforce byte caps, and not build a full DOM.
+- XML responses carried `Cache-Control: no-cache` and no `ETag` or `Last-Modified` (a 2.3 MB Act, 18 Dec 2026).
 - The root element (for example `<act>`) carries useful attributes: `date.as.at`, `date.assent`, `stage`, `act.type`, `year`, `act.no`.
-- Provision elements (`<prov>`) carry `DLM` ids, for example `DLM1512304`; the Act's root element is `DLM1512300`. The parser records these ids, but no tool uses them yet. Whether they stay stable across versions is to confirm with PCO.
+- **DLM and LMS IDs.** Elements carry an `id`, for example the provision `DLM1512304`; the Income Tax Act 2007's root element is `DLM1512300`. PCO confirmed by email on 17 December 2026 (summarised here, not quoted) that an ID is assigned when a provision, part, schedule or root element is created and stays the same for that element's lifetime, so it is stable across versions and unique across the whole corpus. DLM (Dynamic Link Manager) was replaced by LMS (Link Management Service), so newer IDs start with `LMS`.
+  - **Coverage, 18 Dec 2026:** in the two 2008-04-01 documents of the Income Tax Act 2007, every `<prov>` (2,641 and 2,771) had an ID, as did every subpart, schedule, cross-heading and definition paragraph, and all but one of the parts. Subsections and paragraphs (`<subprov>`, `<para>`, `<label-para>`) had none. All 2,641 provision IDs of one document were also in the other.
+  - **ID links.** PCO also said that appending an ID to any document URL redirects to the latest version that contains it. Checked 18 Dec 2026: `https://www.legislation.govt.nz/act/public/2019/58/en/latest/LMS268923` (the Legislation Act 2019's address with the root ID of the Secondary Legislation Act 2021) answered 301 to the same address with a trailing slash, which answered 302 to `https://www.legislation.govt.nz/act/public/2021/7/en/latest/#LMS268923`. Dated pages carry the IDs as anchors (969 on `.../act/public/2021/7/en/2026-03-17/`).
+  - The parser records these IDs, but no tool returns or accepts them yet, and the server does not follow redirects. A proposal to use them is in #117.
 - `robots.txt` disallows `/items/` and query-string URLs. Format URLs have neither.
 
 ## Rate-limit budget per tool call (targets)
@@ -73,6 +108,7 @@ Base `https://api.legislation.govt.nz`. Authentication is the `X-Api-Key` header
 - Get a version: 1 request.
 - Full version history: ceil(total / 100) requests. That is 3 for the Income Tax Act 2007.
 - Provision text: 1 API request plus 1 XML download. The XML download does not count against the API key quota.
+- With the cache on (the default), repeating the same API request within its lifetime makes no request, and further pages of the same provision make no further XML download for an hour.
 
 ## Sources
 
@@ -81,3 +117,5 @@ Base `https://api.legislation.govt.nz`. Authentication is the `X-Api-Key` header
 - <https://www.legislation.govt.nz/learn-more/find-and-use-legislation/keep-up-to-date-with-legislation/>: classic site web feeds are served from classic.legislation.govt.nz (read 6 November 2026).
 - <https://api.legislation.govt.nz/docs/>: the API documentation and embedded OpenAPI specification, snapshot in `spec/legislation-api-v0.openapi.json` (2 November 2026).
 - The live probe of 2 November 2026: response bodies and headers, kept as fixtures in `test/fixtures/api/`.
+- Email from PCO to the owner, 17 December 2026, in reply to the owner's email of 7 November 2026: caching, letters after version dates, and DLM and LMS IDs. Summarised from the owner's account of the reply; the email itself is not in this repository.
+- The live checks of 18 December 2026: API response headers and version lists (owner's key, nothing saved), and pages, redirects and XML from <https://www.legislation.govt.nz> (no key).

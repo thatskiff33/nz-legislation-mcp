@@ -52,21 +52,26 @@ export interface Selected {
   readonly notes: string[];
 }
 
-/** Orders same-date suffixes: "" < "A" < "B" < ... < "Z" < "AA". */
-function laterSuffix(a: string, b: string): boolean {
+/**
+ * Fixed tie-break between versions that share a date: the higher letter wins
+ * ("" < "A" < "B" < ... < "Z" < "AA"). This is not an order in time: PCO adds a letter only to
+ * keep IDs unique (docs/api-notes.md), and nothing in an ID says which version is later. The
+ * rule exists so the choice is the same whatever order the API lists the versions in. The
+ * lettered version is preferred because, while PCO is replacing a version, the copy without
+ * the letter is the one about to be deleted.
+ */
+function preferredSuffix(a: string, b: string): boolean {
   return a.length !== b.length ? a.length > b.length : a > b;
 }
 
 /**
- * Orders two version_ids by date, then by same-day suffix (the rule selectVersion uses):
- * negative if `a` is earlier, positive if later, 0 if the same point in time.
+ * Orders two version_ids by their dates: negative if `a` is earlier, positive if later, 0 if
+ * they share a date. Letters after the date are ignored: they do not say which came first.
  */
-export function compareVersionIds(a: string, b: string): number {
+export function compareVersionDates(a: string, b: string): number {
   const [dateA, dateB] = [versionDate(a) ?? "", versionDate(b) ?? ""];
-  if (dateA !== dateB) return dateA < dateB ? -1 : 1;
-  const [suffixA, suffixB] = [suffixOf(a), suffixOf(b)];
-  if (suffixA === suffixB) return 0;
-  return laterSuffix(suffixA, suffixB) ? 1 : -1;
+  if (dateA === dateB) return 0;
+  return dateA < dateB ? -1 : 1;
 }
 
 /** Picks a version per the selector. Notes explain any defaults or ambiguity. */
@@ -90,9 +95,10 @@ export async function selectVersion(
   if (args.as_at === undefined) notes.push(`as_at defaulted to today in New Zealand (${asAt}).`);
 
   // Scan newest-first. Once a version dated on or before as_at is found, collect every
-  // version with that same date (possibly spilling onto the next page) and choose the last
-  // of the day: the highest suffix letter (API data: 2008-04-01B is listed before 2008-04-01).
-  // "Latest" uses the same rule on the newest date, so API ordering cannot change either.
+  // version with that same date (possibly spilling onto the next page). If there are several,
+  // nothing says which is later, so one is picked by a fixed tie-break (preferredSuffix) and a
+  // note names them all. "Latest" uses the same tie-break on the newest date, so API ordering
+  // cannot change either.
   let newestDate: string | undefined;
   let latestId: string | undefined;
   let earliest: string | undefined;
@@ -117,7 +123,8 @@ export async function selectVersion(
       newestDate ??= date;
       if (
         date === newestDate &&
-        (latestId === undefined || laterSuffix(suffixOf(version.version_id), suffixOf(latestId)))
+        (latestId === undefined ||
+          preferredSuffix(suffixOf(version.version_id), suffixOf(latestId)))
       ) {
         latestId = version.version_id;
       }
@@ -141,12 +148,12 @@ export async function selectVersion(
   if (first !== undefined) {
     let chosen = first;
     for (const candidate of sameDay) {
-      if (laterSuffix(suffixOf(candidate.version_id), suffixOf(chosen.version_id)))
+      if (preferredSuffix(suffixOf(candidate.version_id), suffixOf(chosen.version_id)))
         chosen = candidate;
     }
     if (sameDay.length > 1) {
       notes.push(
-        `Several versions share the date ${String(chosenDate)} (${sameDay.map((v) => v.version_id).join(", ")}); the last of the day (${chosen.version_id}) was used.`,
+        `Several versions share the date ${String(chosenDate)} (${sameDay.map((v) => v.version_id).join(", ")}). A letter after the date only keeps IDs unique and does not show which version is later, so ${chosen.version_id} was used by a fixed rule (the highest letter). If the difference matters, read the others by version_id, or compare them with compare_versions.`,
       );
     }
     if (!exhausted && !leftDate) {

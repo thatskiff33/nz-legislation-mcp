@@ -1,6 +1,7 @@
 /** get_provision_text: the text of one section, schedule clause or schedule. */
 import { z } from "zod";
 import { MemoryCache } from "../api/cache.js";
+import { CACHE_TTL_MS } from "../api/client.js";
 import { readLegislation, type ReadResult } from "../text/document.js";
 import { pageBounds } from "../text/slice.js";
 import {
@@ -28,12 +29,10 @@ import {
 import { refineSelector, selectVersion, VersionSelectorShape } from "./versions.js";
 
 const DEFAULT_MAX_CHARS = 15_000;
-/** How long rendered text is kept when the optional cache is enabled. */
-const TEXT_CACHE_TTL_MS = 60 * 60 * 1000;
-/** Most rendered documents kept when the optional cache is enabled. */
+/** Most rendered provisions kept by the text cache. */
 const TEXT_CACHE_MAX_ENTRIES = 50;
 /**
- * Total size budget for the optional text cache, in UTF-16 code units (about 2 bytes each, so
+ * Total size budget for the text cache, in UTF-16 code units (about 2 bytes each, so
  * at most about 64 MB of text, less for plain ASCII). One rendered document can be up to
  * 2,000,000 characters.
  *
@@ -48,7 +47,7 @@ function renderedWeight(value: unknown): number {
   return String(rendered.text).length + rendered.title.length + rendered.matches.length * 256;
 }
 
-/** The optional rendered-text cache, bounded by entry count and by total size. */
+/** The rendered-text cache, bounded by entry count and by total size. */
 export function createTextCache(): MemoryCache {
   return new MemoryCache(TEXT_CACHE_MAX_ENTRIES, Date.now, {
     maxWeight: TEXT_CACHE_MAX_CHARS,
@@ -65,7 +64,7 @@ interface Rendered {
 }
 
 /**
- * Reads (or, with the optional cache enabled, reuses) the rendered provision, so paging
+ * Reads (or, unless the cache is off, reuses) the rendered provision, so paging
  * through a long provision does not download the whole document again for every page.
  */
 async function readCached(
@@ -105,7 +104,7 @@ async function readCached(
     doc.found === null
       ? doc
       : { ...doc, outline: [], matches: doc.matches.map((m) => ({ entry: m.entry, text: "" })) };
-  if (doc.found !== null) deps.textCache?.set(key, rendered, TEXT_CACHE_TTL_MS);
+  if (doc.found !== null) deps.textCache?.set(key, rendered, CACHE_TTL_MS.text);
   return rendered;
 }
 

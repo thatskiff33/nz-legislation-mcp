@@ -26,7 +26,7 @@ export interface ToolDeps {
   readonly logger: Logger;
   /** Today's date in New Zealand (YYYY-MM-DD); injectable for tests. */
   readonly today: () => string;
-  /** Optional cache of rendered provision text (enabled with LEGISLATION_NZ_CACHE=memory). */
+  /** Cache of rendered provision text (absent when LEGISLATION_NZ_CACHE=off). */
   readonly textCache?: ResponseCache | undefined;
   /** Streams the official XML of a version (see src/text/xml-source.ts). */
   readonly xml: (versionId: string, signal: AbortSignal) => AsyncIterable<string>;
@@ -224,13 +224,20 @@ export const PermalinkSchema = z
     "Stable, dated legislation.govt.nz link to exactly this version (use it in citations). Null for agency-published records.",
   );
 
-/** Dated website link for a version (unlike the API's /latest/ link, it never changes). */
+/**
+ * Dated website link for a version. Unlike the API's /latest/ link, it does not move when the law
+ * is amended. It can stop working if PCO republishes the version under a new ID (see "Letters
+ * after the version date" in docs/api-notes.md).
+ */
 export function permalink(versionId: string): string | null {
   const parsed = parseVersionId(versionId);
   return parsed.ok ? (websiteUrl(parsed.value, "html") ?? null) : null;
 }
 
-/** The same-day suffix letters of a version_id ("" if none or unparseable). */
+/**
+ * The letters after the date in a version_id ("" if none or unparseable). They only keep IDs
+ * unique: they do not show that another version shares the date, or which version is later.
+ */
 export function suffixOf(versionId: string): string {
   const parsed = parseVersionId(versionId);
   return parsed.ok ? parsed.value.suffix : "";

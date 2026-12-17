@@ -40,7 +40,7 @@ describe("main", () => {
   });
 
   it("serves over stdio, logs start-up without the key, and shuts down on signals", () => {
-    const t = io({ LEGISLATION_NZ_API_KEY: KEY, LEGISLATION_NZ_CACHE: "memory" });
+    const t = io({ LEGISLATION_NZ_API_KEY: KEY });
     expect(main(t.value)).toBeUndefined();
     expect(t.factories).toHaveLength(1);
     expect(t.factories[0]?.()).toBeTruthy(); // builds an McpServer
@@ -51,6 +51,13 @@ describe("main", () => {
     t.handlers.get("SIGTERM")?.();
     expect(t.close).toHaveBeenCalledOnce();
     expect([...t.handlers.keys()].sort()).toEqual(["SIGINT", "SIGTERM"]);
+  });
+
+  it("serves without a cache when it is turned off", () => {
+    const t = io({ LEGISLATION_NZ_API_KEY: KEY, LEGISLATION_NZ_CACHE: "off" });
+    expect(main(t.value)).toBeUndefined();
+    expect(t.factories[0]?.()).toBeTruthy();
+    expect(t.stderr.join("")).toContain('"cache":"off"');
   });
 
   it("uses the process by default (no key in this test environment)", () => {

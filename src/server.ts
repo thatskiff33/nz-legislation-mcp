@@ -8,6 +8,7 @@ import {
   type ToolCallback,
 } from "@modelcontextprotocol/server";
 import type { z } from "zod";
+import { CACHE_TTL_MS } from "./api/client.js";
 import { compareVersions } from "./tools/compare-versions.js";
 import { getApiQuota } from "./tools/get-api-quota.js";
 import { getLegislation } from "./tools/get-legislation.js";
@@ -31,11 +32,14 @@ export const TOOLS = [
   getApiQuota,
 ] as const;
 
+const minutes = (ms: number): string => `${String(ms / 60_000)} minutes`;
+
 export const SERVER_INSTRUCTIONS = [
   "Tools for New Zealand legislation from the official legislation.govt.nz API (Parliamentary Counsel Office).",
   "Typical flow: search_legislation to find a work_id; get_legislation (with as_at for a past date) for the version and links; get_table_of_contents for section labels; get_provision_text to read a section; compare_versions to see what changed; list_versions for the amendment history.",
   "Cite the title, version date and the dated permalink (it does not change when the law is amended). Results are not legal advice; tell the user to check the official version on legislation.govt.nz.",
   "Each user's API key has a daily quota (get_api_quota), so prefer specific searches over many broad ones.",
+  `Results can be slightly behind the live API, because this server may keep them in memory: searches and version lists for up to ${minutes(Math.max(CACHE_TTL_MS.search, CACHE_TTL_MS.versions))}, version details and provision text for up to ${minutes(Math.max(CACHE_TTL_MS.version, CACHE_TTL_MS.text))}. If it matters whether something was published very recently, tell the user to check legislation.govt.nz.`,
 ].join("\n");
 
 /** Registers one tool, keeping its input/output types tied to its schemas. */

@@ -629,19 +629,27 @@ describe("version safety and truncation (issue #40)", () => {
     expect(same.success).toBe(true);
   });
 
-  it("refuses same-day versions in the wrong order (suffix rule)", async () => {
+  it("compares versions that share a date either way round, with a note", async () => {
+    // A letter after the date does not say which version came first (PCO, 17 Dec 2026).
     const V2014B = `${WORK}_en_2014-01-01B`;
-    const { deps: d } = deps([versionRecord(V2014B), versionRecord(V2014)], "x", {
-      [V2014]: WAITANGI,
-      [V2014B]: WAITANGI,
-    });
-    await expect(
-      compareVersions.run(
-        { work_id: WORK, section: "4", from_version_id: V2014B, to_version_id: V2014 },
+    for (const [fromId, toId] of [
+      [V2014B, V2014],
+      [V2014, V2014B],
+    ] as const) {
+      const { deps: d } = deps([versionRecord(fromId), versionRecord(toId)], "x", {
+        [V2014]: WAITANGI,
+        [V2014B]: WAITANGI.replace("This Act shall bind the Crown.", "This Act binds the Crown."),
+      });
+      const out = await compareVersions.run(
+        { work_id: WORK, section: "2", from_version_id: fromId, to_version_id: toId },
         d,
         signal,
-      ),
-    ).rejects.toThrow("Swap them");
+      );
+      expect(out).toMatchObject({ same_version: false, changed: true });
+      const notes = out.notes.join(" ");
+      expect(notes).toContain(`Both versions have the same date (${fromId} and ${toId})`);
+      expect(notes).toContain("does not show which version came first");
+    }
   });
 
   it("explains a capped schedule listing", async () => {

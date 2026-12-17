@@ -1,7 +1,12 @@
 /**
  * In-memory response cache (LRU with per-entry TTL) and in-flight request coalescing.
  *
- * Caching is OFF by default until the PCO confirms in writing that it is allowed (issue #3).
+ * Caching is on by default (LEGISLATION_NZ_CACHE=off turns it off). It is held in this process
+ * only: nothing is written to disk or shared with another process, and it is gone when the
+ * process stops. PCO confirmed by email on 17 December 2026 that caching API responses is
+ * acceptable (docs/api-notes.md, issue #3). Entries are never revalidated: they are served
+ * until their lifetime ends, so a result can be that much older than the live API.
+ *
  * Coalescing is always on: it shares one in-flight request between identical concurrent calls
  * and stores nothing once the request settles.
  */
@@ -93,6 +98,26 @@ export class MemoryCache implements ResponseCache {
     this.#entries.delete(key);
     this.#weight -= entry.weight;
   }
+}
+
+/** Most API responses kept by the response cache. */
+const RESPONSE_CACHE_MAX_ENTRIES = 500;
+/**
+ * Total size budget for the response cache, in characters of JSON. The parsed objects take
+ * several times that in memory, so this keeps the cache to tens of megabytes. A 100-item
+ * version list is about 55,000 characters, so about 145 of them fit.
+ *
+ * @internal Exported for tests.
+ */
+export const RESPONSE_CACHE_MAX_CHARS = 8_000_000;
+
+/** The API response cache, bounded by entry count and by total size. */
+export function createResponseCache(now: () => number = Date.now): MemoryCache {
+  return new MemoryCache(RESPONSE_CACHE_MAX_ENTRIES, now, {
+    maxWeight: RESPONSE_CACHE_MAX_CHARS,
+    // Responses are parsed JSON, so their JSON length is a fair measure of their size.
+    weigh: (value) => JSON.stringify(value).length,
+  });
 }
 
 /** Shares a single in-flight promise per key between concurrent callers. */

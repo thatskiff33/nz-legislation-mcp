@@ -145,7 +145,7 @@ describe("get_legislation", () => {
     expect(out.notes).toHaveLength(1);
   });
 
-  it("picks the last version of the day whatever order the API lists them in", async () => {
+  it("picks between versions sharing a date by a fixed rule, whatever order the API lists them in", async () => {
     for (const order of [
       ["2008-04-01B", "2008-04-01"],
       ["2008-04-01", "2008-04-01B"],
@@ -153,11 +153,16 @@ describe("get_legislation", () => {
       const { deps: d } = deps([json(versionsPage(WORK, ["2009-01-01", ...order, "2007-11-01"]))]);
       const out = await getLegislation.run({ work_id: WORK, as_at: "2008-06-30" }, d, signal);
       expect(out.version_id).toBe(`${WORK}_en_2008-04-01B`);
-      expect(out.notes.join(" ")).toContain("Several versions share the date 2008-04-01");
+      const notes = out.notes.join(" ");
+      expect(notes).toContain("Several versions share the date 2008-04-01");
+      // The letter is a tie-break, never described as the later version of the day.
+      expect(notes).toContain("does not show which version is later");
+      expect(notes).toContain(`${WORK}_en_2008-04-01B was used by a fixed rule`);
+      expect(notes).not.toContain("last of the day");
     }
   });
 
-  it("judges 'latest' by the same last-of-the-day rule, whatever the API order", async () => {
+  it("judges 'latest' by the same fixed rule, whatever the API order", async () => {
     const { deps: d } = deps([
       json(versionsPage(WORK, ["2026-09-04", "2026-09-04B", "2026-07-10"])),
     ]);
@@ -474,7 +479,7 @@ describe("shared helpers", () => {
     expect(long.endsWith("…")).toBe(true);
   });
 
-  it("reads same-day suffixes", () => {
+  it("reads the letters after a version date", () => {
     expect(suffixOf(`${WORK}_en_2008-04-01B`)).toBe("B");
     expect(suffixOf("nonsense")).toBe("");
   });
@@ -518,17 +523,39 @@ describe("shared helpers", () => {
   });
 });
 
-describe("compareVersionIds", () => {
-  it("orders by date, then by same-day suffix", async () => {
-    const { compareVersionIds } = await import("../../src/tools/versions.js");
+describe("compareVersionDates", () => {
+  it("orders by date only: letters after the date say nothing about order", async () => {
+    const { compareVersionDates } = await import("../../src/tools/versions.js");
     const w = "act_public_2007_97_en_";
-    expect(compareVersionIds(`${w}2020-01-01`, `${w}2021-01-01`)).toBe(-1);
-    expect(compareVersionIds(`${w}2021-01-01`, `${w}2020-01-01`)).toBe(1);
-    expect(compareVersionIds(`${w}2020-01-01`, `${w}2020-01-01B`)).toBe(-1);
-    expect(compareVersionIds(`${w}2020-01-01Z`, `${w}2020-01-01AA`)).toBe(-1);
-    expect(compareVersionIds(`${w}2020-01-01B`, `${w}2020-01-01A`)).toBe(1);
-    expect(compareVersionIds(`${w}2020-01-01`, `${w}2020-01-01`)).toBe(0);
-    expect(compareVersionIds("not-an-id", "also-not")).toBe(0);
+    expect(compareVersionDates(`${w}2020-01-01`, `${w}2021-01-01`)).toBe(-1);
+    expect(compareVersionDates(`${w}2021-01-01`, `${w}2020-01-01`)).toBe(1);
+    expect(compareVersionDates(`${w}2020-01-01B`, `${w}2021-01-01`)).toBe(-1);
+    expect(compareVersionDates(`${w}2020-01-01`, `${w}2020-01-01B`)).toBe(0);
+    expect(compareVersionDates(`${w}2020-01-01B`, `${w}2020-01-01`)).toBe(0);
+    expect(compareVersionDates(`${w}2020-01-01Z`, `${w}2020-01-01AA`)).toBe(0);
+    expect(compareVersionDates(`${w}2020-01-01`, `${w}2020-01-01`)).toBe(0);
+    expect(compareVersionDates("not-an-id", "also-not")).toBe(0);
+  });
+});
+
+describe("letters after a version date", () => {
+  it("resolves a lettered version with no same-date sibling, without a note", async () => {
+    // The usual case (PCO, 17 Dec 2026): the letter is left over and no other version shares the date.
+    const { deps: d } = deps([
+      json(versionsPage(WORK, ["2026-06-06B", "2025-11-27B", "2025-11-13B", "2025-10-22"])),
+    ]);
+    const out = await getLegislation.run({ work_id: WORK, as_at: "2025-12-01" }, d, signal);
+    expect(out).toMatchObject({
+      version_id: `${WORK}_en_2025-11-27B`,
+      version_date: "2025-11-27",
+      is_latest_version: false,
+      permalink: "https://www.legislation.govt.nz/act/public/2007/97/en/2025-11-27B/",
+    });
+    expect(out.notes.join(" ")).not.toContain("share the date");
+  });
+
+  it("says so in list_versions", () => {
+    expect(listVersions.description).toContain("only keeps IDs unique");
   });
 });
 

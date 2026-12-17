@@ -16,7 +16,7 @@ import {
   versionInfo,
   VersionInfoShape,
 } from "./text-common.js";
-import { compareVersionIds, selectVersion } from "./versions.js";
+import { compareVersionDates, selectVersion } from "./versions.js";
 
 const MAX_DIFF_CHARS = 30_000;
 
@@ -122,6 +122,7 @@ export const compareVersions = defineTool({
     "Show what changed in one section, schedule clause or schedule between two versions of a work, as a line diff.",
     "Give the earlier version by from_as_at or from_version_id, and the later by to_as_at or to_version_id (default today in New Zealand).",
     "Useful for 'what changed since' questions; it compares consolidated text, so check amending Acts for commencement and application details.",
+    "Two versions with the same date can be compared by version_id, in either order.",
   ].join(" "),
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
@@ -144,8 +145,10 @@ export const compareVersions = defineTool({
     const fromId = from.record.version_id;
     const toId = to.record.version_id;
     // Refuse a reversed comparison rather than describe the history backwards (an inserted
-    // provision would read as repealed).
-    if (compareVersionIds(fromId, toId) > 0) {
+    // provision would read as repealed). Versions that share a date are compared either way
+    // round: a letter after the date does not say which came first.
+    const order = compareVersionDates(fromId, toId);
+    if (order > 0) {
       throw new ToolInputError(
         args.to_as_at === undefined && args.to_version_id === undefined
           ? `The "from" version (${fromId}) is later than today's version (${toId}), which "to" defaulted to. Pass a later to_as_at or to_version_id, or an earlier "from".`
@@ -176,6 +179,10 @@ export const compareVersions = defineTool({
     }
     if (same)
       notes.push("Both dates resolve to the same version, so nothing changed between them.");
+    if (!same && order === 0)
+      notes.push(
+        `Both versions have the same date (${fromId} and ${toId}). A letter after the date only keeps IDs unique and does not show which version came first, so read the diff as the differences between the two, not as a change over time.`,
+      );
     if (before.found === null)
       notes.push(`${what} does not exist in the earlier version (it was added).`);
     if (after.found === null)

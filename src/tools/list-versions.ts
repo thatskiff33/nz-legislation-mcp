@@ -37,6 +37,7 @@ export const listVersions = defineTool({
     "List the versions of one work (e.g. an Act as at each amendment date), newest first by default.",
     `Each version_id can be passed to get_legislation. Use per_page up to ${String(MAX_PER_PAGE)} and page to go further back.`,
     "To find the version in force on a particular date, prefer get_legislation with as_at.",
+    "A letter after the date in a version_id (e.g. 2025-11-27B) only keeps IDs unique: it does not mean another version exists for that date, or that this one is later.",
   ].join(" "),
   inputSchema: VersionListParamsSchema,
   outputSchema: OutputSchema,

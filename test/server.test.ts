@@ -32,6 +32,12 @@ describe("server", () => {
     expect(c.getInstructions()).toBe(SERVER_INSTRUCTIONS);
   });
 
+  it("tells the model how far results can lag the live API", () => {
+    expect(SERVER_INSTRUCTIONS).toContain(
+      "searches and version lists for up to 10 minutes, version details and provision text for up to 60 minutes",
+    );
+  });
+
   it("does not advertise tool list changes", async () => {
     const { client: c } = await connect([]);
     expect(c.getServerCapabilities()?.tools?.listChanged).not.toBe(true);

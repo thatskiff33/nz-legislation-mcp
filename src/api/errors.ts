@@ -58,10 +58,10 @@ export const apiErrors = {
       401,
     ),
 
-  notFound: (what: string): ApiError =>
+  notFound: (what: string, hint: string): ApiError =>
     new ApiError(
       "not_found",
-      `${what} was not found (404). Check the identifier, or use search_legislation / list_versions to find a valid one.`,
+      `${what} was not found (404). Check the identifier, or use search_legislation / list_versions to find a valid one.${hint}`,
       false,
       404,
     ),

@@ -21,7 +21,11 @@ export const ENV = {
 const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
-/** Response caching modes. `off` until PCO confirms caching is allowed (issue #3). */
+/**
+ * Response caching modes. `memory` (the default) keeps results in this process only, for the
+ * short lifetimes in CACHE_TTL_MS; `off` asks the API every time. PCO confirmed by email on
+ * 17 December 2026 that caching is acceptable (docs/api-notes.md, issue #3).
+ */
 const CACHE_MODES = ["off", "memory"] as const;
 type CacheMode = (typeof CACHE_MODES)[number];
 
@@ -269,7 +273,7 @@ export function loadConfig(
     15_000,
     problems,
   );
-  const cache = parseOption(env, ENV.cache, z.enum(CACHE_MODES), "off", problems);
+  const cache = parseOption(env, ENV.cache, z.enum(CACHE_MODES), "memory", problems);
   const logLevel = parseOption(env, ENV.logLevel, z.enum(LOG_LEVELS), "info", problems);
 
   if (key === undefined || keySource === undefined || problems.length > 0) {

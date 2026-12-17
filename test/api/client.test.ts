@@ -163,6 +163,20 @@ describe("status handling", () => {
     },
   );
 
+  it("says a missing version may have been republished under a lettered ID", async () => {
+    const { c } = client([status(404), status(404)]);
+    const version = await expectApiError(c.getVersion(VERSION_ID), "not_found");
+    expect(version.message).toContain("republished the version under a slightly different ID");
+    expect(version.message).toContain("list_versions shows the current IDs");
+    // Only a version_id can gain a letter: other 404s carry no such hint.
+    const work = await expectApiError(
+      c.listVersions({ work_id: "act_public_1900_1" }),
+      "not_found",
+    );
+    expect(work.message).not.toContain("republished");
+    expect(work.message.endsWith("to find a valid one.")).toBe(true);
+  });
+
   it("names the missing thing on 404", async () => {
     const { c } = client([status(404)]);
     const e = await expectApiError(c.getVersion("act_public_2007_97_en_1900-01-01"), "not_found");
@@ -604,7 +618,16 @@ describe("coalescing and caching", () => {
     expect(fake.calls).toHaveLength(2);
   });
 
-  it("serves from the optional memory cache until the TTL passes", async () => {
+  it("keeps what decides the latest version for less time than a dated version", () => {
+    expect(CACHE_TTL_MS).toEqual({
+      search: 10 * 60 * 1000,
+      versions: 10 * 60 * 1000,
+      version: 60 * 60 * 1000,
+      text: 60 * 60 * 1000,
+    });
+  });
+
+  it("serves from the memory cache until the TTL passes", async () => {
     let now = 0;
     const cache = new MemoryCache(10, () => now);
     const { c, fake } = client([json(fixture("version-latest")), json(fixture("version-latest"))], {

@@ -75,15 +75,28 @@ export interface ClientOptions {
 }
 
 /**
- * Cache lifetimes (only used when the optional cache is enabled).
+ * Cache lifetimes (used unless the cache is turned off). The API is a live view that changes
+ * through the day as PCO publishes, so a lifetime is also the longest a result can lag it.
  *
- * @internal Exported for tests.
+ *  - `search` and `versions` (a work's version list) decide what counts as the latest version,
+ *    so they are kept for the shortest time.
+ *  - `version` (one dated version's record) and `text` (provision text rendered from one dated
+ *    version's XML) describe a fixed version, which changes only if PCO corrects it in place.
  */
 export const CACHE_TTL_MS = {
   search: 10 * 60 * 1000,
-  versions: 60 * 60 * 1000,
+  versions: 10 * 60 * 1000,
   version: 60 * 60 * 1000,
+  text: 60 * 60 * 1000,
 } as const;
+
+/**
+ * Added to a 404 for a version_id. When PCO corrects a version in place, it can come back under
+ * an ID with a letter after the date, and the ID without the letter stops working (PCO email,
+ * 17 December 2026; see docs/api-notes.md).
+ */
+const VERSION_NOT_FOUND_HINT =
+  " If this version_id worked before, PCO may have republished the version under a slightly different ID (a letter added after the date, such as 2025-11-27B): list_versions shows the current IDs.";
 
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 const DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024;
@@ -189,6 +202,7 @@ export class LegislationClient {
       CACHE_TTL_MS.version,
       `Version ${versionId}`,
       options,
+      VERSION_NOT_FOUND_HINT,
     );
   }
 
@@ -201,6 +215,7 @@ export class LegislationClient {
     ttlMs: number,
     what: string,
     { signal }: CallOptions,
+    notFoundHint = "",
   ): Promise<T> {
     if (signal?.aborted === true) throw apiErrors.cancelled();
     const url = buildApiUrl(path, query);
@@ -212,14 +227,19 @@ export class LegislationClient {
     // The shared request is bounded by the client's own budget; a caller's signal only
     // detaches that caller, so cancelling one caller never fails the others.
     const shared = this.#coalescer.run(key, async () => {
-      const value = deepFreeze(await this.#fetchWithRetry(url, schema, what));
+      const value = deepFreeze(await this.#fetchWithRetry(url, schema, what, notFoundHint));
       this.#cache?.set(key, value, ttlMs);
       return value;
     });
     return raceAbort(shared, signal);
   }
 
-  async #fetchWithRetry<T>(url: URL, schema: z.ZodType<T>, what: string): Promise<T> {
+  async #fetchWithRetry<T>(
+    url: URL,
+    schema: z.ZodType<T>,
+    what: string,
+    notFoundHint: string,
+  ): Promise<T> {
     const deadline = this.#now() + this.#totalBudgetMs;
     const budget = AbortSignal.timeout(this.#totalBudgetMs);
     for (let attempt = 0; ; attempt += 1) {
@@ -227,7 +247,7 @@ export class LegislationClient {
       let apiError: ApiError;
       try {
         const attemptMs = Math.max(1, Math.min(this.#timeoutMs, deadline - this.#now()));
-        const value = await this.#attempt(url, schema, what, attemptMs, budget);
+        const value = await this.#attempt(url, schema, what, notFoundHint, attemptMs, budget);
         this.#circuitResult(false, isProbe);
         return value;
       } catch (error) {
@@ -260,6 +280,7 @@ export class LegislationClient {
     url: URL,
     schema: z.ZodType<T>,
     what: string,
+    notFoundHint: string,
     attemptMs: number,
     budget: AbortSignal,
   ): Promise<T> {
@@ -292,7 +313,7 @@ export class LegislationClient {
 
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => undefined);
-      throw this.#statusError(response, what);
+      throw this.#statusError(response, what, notFoundHint);
     }
 
     // The body read is covered by the same signal, so a stalled body times out too.
@@ -324,10 +345,10 @@ export class LegislationClient {
     return parsed.data;
   }
 
-  #statusError(response: Response, what: string): ApiError {
+  #statusError(response: Response, what: string, notFoundHint: string): ApiError {
     const { status } = response;
     if (status === 401) return apiErrors.unauthorised();
-    if (status === 404) return apiErrors.notFound(what);
+    if (status === 404) return apiErrors.notFound(what, notFoundHint);
     if (status === 429) {
       const header = Number(response.headers.get("x-ratelimit-reset"));
       const reset =

@@ -38,7 +38,7 @@ describe("loadConfig", () => {
     const c = loadConfig({ [ENV.apiKey]: `  ${KEY}\n` }, noFile);
     expect(c.apiKey.reveal()).toBe(KEY);
     expect(c.keySource).toBe(`the environment variable ${ENV.apiKey}`);
-    expect(c).toMatchObject({ timeoutMs: 15_000, cache: "off", logLevel: "info" });
+    expect(c).toMatchObject({ timeoutMs: 15_000, cache: "memory", logLevel: "info" });
   });
 
   it("loads a key from a file (secrets pattern)", () => {
@@ -196,12 +196,12 @@ describe("loadConfig", () => {
       {
         [ENV.apiKey]: KEY,
         [ENV.timeoutMs]: "5000",
-        [ENV.cache]: "memory",
+        [ENV.cache]: "off",
         [ENV.logLevel]: "debug",
       },
       noFile,
     );
-    expect(c).toMatchObject({ timeoutMs: 5000, cache: "memory", logLevel: "debug" });
+    expect(c).toMatchObject({ timeoutMs: 5000, cache: "off", logLevel: "debug" });
   });
 
   it("treats empty option values as unset", () => {
