@@ -596,7 +596,23 @@ describe("a version list that changes while it is read", () => {
     expect(notes).toContain(`The version list of ${WORK} changed while it was being read`);
     // The version shown on both pages is one version, not two sharing a date.
     expect(notes).not.toContain("Several versions share the date");
+    // The second read carried on past the mismatch to the end of the list.
+    expect(notes).not.toContain("was only scanned to");
     expect(fake.calls).toHaveLength(4);
+  });
+
+  it("adds the same caveat to an error if the list is still changing", async () => {
+    const { deps: d } = deps([
+      json(versionsPage(WORK, many("2030-01-01", 100), 150, 1)),
+      json(versionsPage(WORK, ["2011-04-17"], 151, 2)),
+      json(versionsPage(WORK, many("2030-01-01", 100), 151, 1)),
+      json(versionsPage(WORK, ["2011-04-17"], 152, 2)),
+    ]);
+    await expect(
+      getLegislation.run({ work_id: WORK, as_at: "2000-01-01" }, d, signal),
+    ).rejects.toThrow(
+      `use a later as_at. The version list of ${WORK} changed while it was being read, so this may be out of date. Try again in a minute.`,
+    );
   });
 
   it("is not caught out by cached pages of different ages", async () => {

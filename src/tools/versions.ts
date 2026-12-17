@@ -98,7 +98,8 @@ interface Scan {
  * The pages must describe one list. Each page is fetched, and cached, on its own, so a version
  * published between two pages (or between the times two cached pages were read) shifts every
  * older version down one place: a version can then be missed, or seen twice. A changed `total`
- * shows this. An ordinary scan stops there, and the caller scans again with `fresh` set, which
+ * shows this, unless a version was added and another deleted so the total is the same, which
+ * is not detected. An ordinary scan stops there, and the caller scans again with `fresh` set, which
  * asks the API for every page; a fresh scan carries on regardless and reports the mismatch.
  */
 async function scanHistory(
@@ -187,11 +188,11 @@ export async function selectVersion(
   // tie-break on the newest date, so API ordering cannot change either.
   let scan = await scanHistory(workId, asAt, deps, signal, false);
   if (!scan.consistent) scan = await scanHistory(workId, asAt, deps, signal, true);
-  if (!scan.consistent) {
-    notes.push(
-      `The version list of ${workId} changed while it was being read, so this choice may be out of date. Try again in a minute, or check with list_versions.`,
-    );
-  }
+  // Still inconsistent after asking the API for every page: say so, on a result or an error.
+  const changed = scan.consistent
+    ? ""
+    : ` The version list of ${workId} changed while it was being read, so this may be out of date. Try again in a minute.`;
+  if (!scan.consistent) notes.push(changed.trim());
   const { latestId, earliest, scanned, chosenDate, sameDay, exhausted, leftDate } = scan;
 
   const first = sameDay[0];
@@ -215,14 +216,14 @@ export async function selectVersion(
   }
 
   if (latestId === undefined) {
-    throw new ToolInputError(`No versions were found for ${workId}.`);
+    throw new ToolInputError(`No versions were found for ${workId}.${changed}`);
   }
   if (!exhausted) {
     throw new ToolInputError(
-      `Searched the newest ${String(scanned)} versions of ${workId} without reaching ${asAt}. Use list_versions with sort=asc to find older versions, then get_legislation with that version_id.`,
+      `Searched the newest ${String(scanned)} versions of ${workId} without reaching ${asAt}. Use list_versions with sort=asc to find older versions, then get_legislation with that version_id.${changed}`,
     );
   }
   throw new ToolInputError(
-    `No version of ${workId} is dated on or before ${asAt}. The earliest version is ${String(earliest)}; use a later as_at.`,
+    `No version of ${workId} is dated on or before ${asAt}. The earliest version is ${String(earliest)}; use a later as_at.${changed}`,
   );
 }

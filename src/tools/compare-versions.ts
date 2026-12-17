@@ -197,6 +197,11 @@ export const compareVersions = defineTool({
           : `${what} does not exist in the later version (it was repealed or renumbered).`,
       );
 
+    if (before.incomplete || after.incomplete)
+      notes.push(
+        "The official XML of at least one of these versions could not be read to the end, so this comparison may be incomplete or wrong. Try again, or check the versions on legislation.govt.nz.",
+      );
+
     const split = (text: string | null): string[] => (text === null ? [] : text.split("\n"));
     const lines = diffLines(split(before.text), split(after.text));
     if (lines === null) {

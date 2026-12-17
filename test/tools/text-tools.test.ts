@@ -294,6 +294,7 @@ describe("get_provision_text", () => {
     for (let i = 0; i < 2; i += 1) {
       const out = await getProvisionText.run({ version_id: id, section: "5" }, d, signal);
       expect(out.provision).toMatchObject({ label: "5", heading: "New", repealed: false });
+      expect(out.notes.join(" ")).toContain("could not be read to the end");
     }
     expect(downloads).toBe(2);
     expect(cache.size).toBe(0);
@@ -698,6 +699,28 @@ describe("version safety and truncation (issue #40)", () => {
     }
   });
 
+  it("warns when either version could not be read to the end", async () => {
+    const broken =
+      "<act><body><prov><label>2</label><heading>New</heading><prov.body><<</prov.body></prov></body></act>";
+    for (const [from, to] of [
+      [broken, WAITANGI],
+      [WAITANGI, broken],
+    ] as const) {
+      const { deps: d } = deps([versionRecord(V2007), versionRecord(V2014)], "x", {
+        [V2007]: from,
+        [V2014]: to,
+      });
+      const out = await compareVersions.run(
+        { work_id: WORK, section: "2", from_version_id: V2007, to_version_id: V2014 },
+        d,
+        signal,
+      );
+      expect(out.notes.join(" ")).toContain(
+        "at least one of these versions could not be read to the end",
+      );
+    }
+  });
+
   it("gives no same-date note when both sides are one version", async () => {
     const { deps: d } = deps([versionRecord(V2014), versionRecord(V2014)], "x", {
       [V2014]: WAITANGI,
@@ -709,6 +732,7 @@ describe("version safety and truncation (issue #40)", () => {
     );
     expect(out.same_version).toBe(true);
     expect(out.notes.join(" ")).not.toContain("have the same date");
+    expect(out.notes.join(" ")).not.toContain("could not be read to the end");
   });
 
   it("explains a capped schedule listing", async () => {

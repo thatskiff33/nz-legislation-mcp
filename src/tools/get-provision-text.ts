@@ -238,6 +238,11 @@ export const getProvisionText = defineTool({
           ? ["This provision has been repealed; only a marker remains in this version."]
           : []),
         ...nonNull(duplicatesNote(doc.matches, doc.found)),
+        ...(doc.incomplete
+          ? [
+              "The official XML of this version could not be read to the end, so this text may be incomplete, or a later match may have been missed. Try again, or check the version on legislation.govt.nz.",
+            ]
+          : []),
         // A later page chosen by date could come from a newer version than the first page.
         ...(offset > 0 && args.version_id === undefined
           ? [

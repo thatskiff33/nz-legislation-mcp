@@ -665,15 +665,17 @@ describe("coalescing and caching", () => {
   });
 
   it("asks the API again for a fresh read, and keeps the fresh result", async () => {
-    const list = fixture("work-versions-page1");
-    const { c, fake } = client([json(list), json(list)], { cache: new MemoryCache(10) });
+    const list = fixture("work-versions-page1") as { total: number };
+    const newer = { ...list, total: list.total + 1 };
+    const { c, fake } = client([json(list), json(newer)], { cache: new MemoryCache(10) });
     const work = { work_id: "act_public_2007_97" };
     await c.listVersions(work);
-    await c.listVersions(work);
+    expect((await c.listVersions(work)).total).toBe(list.total);
     expect(fake.calls).toHaveLength(1);
-    await c.listVersions(work, { fresh: true });
+    expect((await c.listVersions(work, { fresh: true })).total).toBe(newer.total);
     expect(fake.calls).toHaveLength(2);
-    await c.listVersions(work);
+    // The fresh copy replaced the cached one.
+    expect((await c.listVersions(work)).total).toBe(newer.total);
     expect(fake.calls).toHaveLength(2);
   });
 
