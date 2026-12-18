@@ -4,7 +4,7 @@
  */
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import type { Input } from "./cli/terminal.js";
-import { MemoryCache } from "./api/cache.js";
+import { cacheLifetimes, createResponseCache } from "./api/cache.js";
 import { LegislationClient } from "./api/client.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
@@ -13,9 +13,6 @@ import { streamVersionXml } from "./text/xml-source.js";
 import { createTextCache } from "./tools/get-provision-text.js";
 import { todayInNewZealand, type ToolDeps } from "./tools/shared.js";
 import { SERVER_NAME, VERSION } from "./version.js";
-
-/** Bounded size of the optional response cache. */
-const CACHE_MAX_ENTRIES = 500;
 
 export interface MainIo {
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -51,18 +48,30 @@ export function buildDeps(env: MainIo["env"], stderr: MainIo["stderr"]): ToolDep
     write: stderr,
   });
   const memory = config.cache === "memory";
+  const lifetimes = memory
+    ? cacheLifetimes({ current: config.cacheHours, text: config.cacheTextHours })
+    : undefined;
   const client = new LegislationClient({
     apiKey: config.apiKey,
     timeoutMs: config.timeoutMs,
-    cache: memory ? new MemoryCache(CACHE_MAX_ENTRIES) : undefined,
+    cache: memory ? createResponseCache() : undefined,
+    cacheLifetimes: lifetimes,
     logger,
   });
-  logger.info("starting", { server: SERVER_NAME, version: VERSION, cache: config.cache });
+  logger.info("starting", {
+    server: SERVER_NAME,
+    version: VERSION,
+    cache: config.cache,
+    // The lifetimes are not used when the cache is off, so they are not logged then.
+    ...(memory ? { cacheHours: config.cacheHours, cacheTextHours: config.cacheTextHours } : {}),
+  });
   return {
     client,
     logger,
     today: todayInNewZealand,
+    now: Date.now,
     textCache: memory ? createTextCache() : undefined,
+    cacheLifetimes: lifetimes,
     xml: streamVersionXml,
   };
 }

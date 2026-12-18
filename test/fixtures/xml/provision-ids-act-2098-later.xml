@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written test document using PCO element names, for issue #117 (DLM and LMS IDs). It is
+     one of a pair: the same invented Act at two dates. Between them section 5 is renumbered 5A
+     under the same ID, section 6 is under a different ID, section 7 gains an ID, section 8 goes,
+     section 10 arrives, and schedule clause labels repeat across the schedule's parts. The IDs
+     are invented (DLM9... and LMS9...) and are not IDs of real legislation. -->
+<act id="DLM9000000" year="2098" act.no="1" date.as.at="2099-01-01">
+  <cover><title>Provision IDs Act 2098</title></cover>
+  <body>
+    <part id="DLM9000001"><label>1</label><heading>Preliminary</heading>
+      <crosshead id="DLM9000002">General</crosshead>
+      <prov id="DLM9000003"><label>1</label><heading>Title</heading>
+        <prov.body><subprov><label/><para><text>This Act is the Provision IDs Act 2098.</text></para></subprov></prov.body>
+      </prov>
+      <prov id="DLM9000004"><label>2</label><heading>Commencement</heading>
+        <prov.body><subprov><label/><para><text>This Act comes into force on 1 January 2098.</text></para></subprov></prov.body>
+      </prov>
+    </part>
+    <part id="DLM9000010"><label>2</label><heading>Rules</heading>
+      <subpart id="DLM9000011"><label>1</label><heading>Main rules</heading>
+      <prov id="DLM9000012"><label>5A</label><heading>Main rule</heading>
+        <prov.body><subprov><label/><para><text>A person must keep records for 7 years.</text></para></subprov></prov.body>
+      </prov>
+      <prov id="LMS9000113"><label>6</label><heading>Exception</heading>
+        <prov.body><subprov><label/><para><text>Section 5A does not apply to a small business.</text></para></subprov></prov.body>
+      </prov>
+      <prov id="LMS9000114"><label>7</label><heading>Offence</heading>
+        <prov.body><subprov><label/><para><text>A person who breaches section 5A commits an offence.</text></para></subprov></prov.body>
+      </prov>
+      <prov><label>9</label><heading>Regulations</heading>
+        <prov.body><subprov><label/><para><text>Regulations may be made under this Act.</text></para></subprov></prov.body>
+      </prov>
+      <prov id="LMS9000116"><label>10</label><heading>Review</heading>
+        <prov.body><subprov><label/><para><text>The Minister must review this Act.</text></para></subprov></prov.body>
+      </prov>
+      </subpart>
+    </part>
+  </body>
+  <schedule.group>
+    <schedule id="DLM9000020"><label>1</label><heading>Forms</heading>
+      <schedule.provisions>
+    <part id="DLM9000021"><label>1</label><heading>Applications</heading>
+      <prov id="DLM9000022"><label>1</label><heading>Application form</heading>
+        <prov.body><subprov><label/><para><text>An application must be in writing.</text></para></subprov></prov.body>
+      </prov>
+    </part>
+    <part id="DLM9000023"><label>2</label><heading>Notices</heading>
+      <prov id="DLM9000024"><label>1</label><heading>Notice form</heading>
+        <prov.body><subprov><label/><para><text>A notice must be dated and signed.</text></para></subprov></prov.body>
+      </prov>
+    </part>
+      </schedule.provisions>
+    </schedule>
+  </schedule.group>
+</act>

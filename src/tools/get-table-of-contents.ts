@@ -1,5 +1,6 @@
 /** get_table_of_contents: the structure of one version (parts, subparts, sections, schedules). */
 import { z } from "zod";
+import { FetchTracker } from "../api/cache.js";
 import {
   isWithin,
   normaliseLabel,
@@ -7,7 +8,15 @@ import {
   readLegislation,
   type OutlineEntry,
 } from "../text/document.js";
-import { cleanText, defineTool, permalink, PermalinkSchema, READ_ONLY_API_TOOL } from "./shared.js";
+import {
+  cacheNotes,
+  cleanText,
+  defineTool,
+  permalink,
+  PermalinkSchema,
+  provisionIdOf,
+  READ_ONLY_API_TOOL,
+} from "./shared.js";
 import {
   bareLabel,
   describeEnclosing,
@@ -74,6 +83,14 @@ const EntrySchema = z.object({
     .describe(
       'Enclosing parts and subparts, e.g. ["Part 2", "Subpart 1"], to pass as part and subpart.',
     ),
+  // Only the ID, not the two links built from it: a listing can have 500 entries, and the links
+  // would about double its size (docs/api-notes.md). get_provision_text returns both links.
+  provision_id: z
+    .string()
+    .nullable()
+    .describe(
+      "The entry's DLM or LMS ID in the official XML, e.g. DLM1512304; null if it has none. Pass the ID of a section, clause, schedule, part or subpart as provision_id to get_provision_text or compare_versions to select exactly that entry (a cross-heading cannot be read on its own). Where permalink is not null, permalink followed by # and this ID should open the entry in this version; get_provision_text returns that link and a latest_url.",
+    ),
 });
 
 const OutputSchema = z.object({
@@ -100,6 +117,7 @@ function toEntry(e: OutlineEntry): z.output<typeof EntrySchema> {
     schedule: e.schedule === null ? null : cleanText(e.schedule),
     repealed: e.repealed,
     within: e.within.map(describeEnclosing),
+    provision_id: provisionIdOf(e.id),
   };
 }
 
@@ -109,13 +127,16 @@ export const getTableOfContents = defineTool({
   description: [
     "List the structure of a version of NZ legislation: parts, subparts, cross-headings, sections and schedules, with labels to pass to get_provision_text.",
     "Choose the version with work_id (+ as_at) or version_id. For large Acts, pass part to list one Part's sections (with subpart for one subpart: subpart numbers often restart in each Part), or schedule to list one schedule's clauses. Each entry's within names its enclosing parts and subparts.",
+    "Each entry's provision_id is its DLM or LMS ID, or null if it has none. get_provision_text and compare_versions accept the ID of a section, clause, schedule, part or subpart in place of labels (not the ID of a cross-heading).",
   ].join(" "),
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, deps, signal) {
-    const selected = await selectVersion(args, deps, signal);
+    const tracker = new FetchTracker();
+    const selected = await selectVersion(args, deps, signal, tracker);
     const { record } = selected;
+    // The XML is downloaded on every call (it is not cached), so it is always a live read.
     const doc = await readLegislation(deps.xml(record.version_id, signal), { fullOutline: true });
     const notes = [...selected.notes];
 
@@ -213,7 +234,7 @@ export const getTableOfContents = defineTool({
       total_entries: doc.outline.length,
       truncated: chosen.length > MAX_ENTRIES,
       entries: chosen.slice(0, MAX_ENTRIES).map(toEntry),
-      notes,
+      notes: [...notes, ...cacheNotes(tracker, deps.now())],
     };
   },
 });

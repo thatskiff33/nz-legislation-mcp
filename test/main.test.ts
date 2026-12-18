@@ -1,10 +1,11 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeFetch, status } from "./api/fake-fetch.js";
+import { fakeFetch, json, status } from "./api/fake-fetch.js";
 import { DUMMY_KEY } from "./dummy-key.js";
 import { describe, expect, it, vi } from "vitest";
-import { defaultIo, main, runCli, type MainIo } from "../src/main.js";
+import { FetchTracker } from "../src/api/cache.js";
+import { buildDeps, defaultIo, main, runCli, type MainIo } from "../src/main.js";
 
 const KEY = DUMMY_KEY;
 
@@ -40,17 +41,121 @@ describe("main", () => {
   });
 
   it("serves over stdio, logs start-up without the key, and shuts down on signals", () => {
-    const t = io({ LEGISLATION_NZ_API_KEY: KEY, LEGISLATION_NZ_CACHE: "memory" });
+    const t = io({ LEGISLATION_NZ_API_KEY: KEY });
     expect(main(t.value)).toBeUndefined();
     expect(t.factories).toHaveLength(1);
     expect(t.factories[0]?.()).toBeTruthy(); // builds an McpServer
     const logged = t.stderr.join("");
     expect(logged).toContain('"message":"starting"');
     expect(logged).toContain('"cache":"memory"');
+    expect(logged).toContain('"cacheHours":24,"cacheTextHours":168');
     expect(logged).not.toContain(KEY);
     t.handlers.get("SIGTERM")?.();
     expect(t.close).toHaveBeenCalledOnce();
     expect([...t.handlers.keys()].sort()).toEqual(["SIGINT", "SIGTERM"]);
+  });
+
+  it("serves and logs when the cache is turned off", () => {
+    const t = io({ LEGISLATION_NZ_API_KEY: KEY, LEGISLATION_NZ_CACHE: "off" });
+    expect(main(t.value)).toBeUndefined();
+    expect(t.factories[0]?.()).toBeTruthy();
+    expect(t.stderr.join("")).toContain('"cache":"off"');
+    // The lifetimes are not used then, so they are not logged as if they were.
+    expect(t.stderr.join("")).not.toContain("cacheHours");
+  });
+
+  it("passes the configured lifetimes to the client and the tools, and logs them", async () => {
+    const id = "act_public_2007_97_en_2026-09-04";
+    const record = { work_id: "act_public_2007_97", version_id: id, title: "T", formats: [] };
+    const fake = fakeFetch(json(record), json(record));
+    vi.stubGlobal("fetch", fake.fn);
+    // The caches read the system clock, so it is faked before they are built.
+    const START = Date.parse("2026-12-18T03:10:00Z");
+    const HOUR = 60 * 60_000;
+    vi.useFakeTimers({ toFake: ["Date"], now: START });
+    try {
+      const logged: string[] = [];
+      const deps = buildDeps(
+        {
+          LEGISLATION_NZ_API_KEY: KEY,
+          LEGISLATION_NZ_CACHE_HOURS: "0.5",
+          LEGISLATION_NZ_CACHE_TEXT_HOURS: "48",
+        },
+        (text) => logged.push(text),
+      );
+      expect(deps.cacheLifetimes).toEqual({ currentMs: 30 * 60_000, textMs: 48 * 60 * 60_000 });
+      expect(logged.join("")).toContain('"cacheHours":0.5,"cacheTextHours":48');
+      // The tools' clock is the system clock: it starts a call and ages a cached result.
+      expect(deps.now()).toBe(START);
+      vi.setSystemTime(START + 5);
+      expect(deps.now()).toBe(START + 5);
+      vi.setSystemTime(START);
+
+      // The response cache is on that clock: it records the time a response was stored, and
+      // keeps it for the configured time.
+      await deps.client.getVersion(id);
+      vi.setSystemTime(START + HOUR / 2 - 1);
+      const tracker = new FetchTracker();
+      await deps.client.getVersion(id, { tracker });
+      expect(tracker.oldestCached).toBe(START);
+      expect(fake.calls).toHaveLength(1);
+      vi.setSystemTime(START + HOUR / 2);
+      await deps.client.getVersion(id);
+      expect(fake.calls).toHaveLength(2);
+
+      // So is the text cache: an entry records the time it was stored, and expires on time.
+      const stored = START + HOUR / 2;
+      const rendering = { title: "T", matches: [], text: "text" };
+      deps.textCache?.set("key", rendering, deps.cacheLifetimes?.textMs ?? 0);
+      expect(deps.textCache?.read("key")).toMatchObject({ value: rendering, storedAt: stored });
+      vi.setSystemTime(stored + 48 * HOUR - 1);
+      expect(deps.textCache?.read("key")).toMatchObject({ value: rendering, storedAt: stored });
+      vi.setSystemTime(stored + 48 * HOUR);
+      expect(deps.textCache?.read("key")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses the default lifetimes when none are set, and none when the cache is off", () => {
+    const build = (env: Record<string, string>) =>
+      buildDeps({ LEGISLATION_NZ_API_KEY: KEY, ...env }, () => undefined);
+    expect(build({}).cacheLifetimes).toEqual({
+      currentMs: 24 * 60 * 60_000,
+      textMs: 7 * 24 * 60 * 60_000,
+    });
+    expect(
+      build({ LEGISLATION_NZ_CACHE: "off", LEGISLATION_NZ_CACHE_HOURS: "2" }).cacheLifetimes,
+    ).toBeUndefined();
+  });
+
+  it("refuses to start with a lifetime that is not a number of hours", () => {
+    const t = io({ LEGISLATION_NZ_API_KEY: KEY, LEGISLATION_NZ_CACHE_TEXT_HOURS: "a week" });
+    expect(main(t.value)).toBe(1);
+    expect(t.stderr.join("")).toContain(
+      "LEGISLATION_NZ_CACHE_TEXT_HOURS is invalid: it must be a number of hours greater than 0 and at most 8760",
+    );
+    expect(t.factories).toHaveLength(0);
+  });
+
+  it("caches by default, and not at all when the cache is turned off", async () => {
+    const id = "act_public_2007_97_en_2026-09-04";
+    const record = { work_id: "act_public_2007_97", version_id: id, title: "T", formats: [] };
+    for (const [env, fetches, textCache] of [
+      [{}, 1, true],
+      [{ LEGISLATION_NZ_CACHE: "memory" }, 1, true],
+      [{ LEGISLATION_NZ_CACHE: "off" }, 2, false],
+    ] as const) {
+      const fake = fakeFetch(json(record), json(record));
+      vi.stubGlobal("fetch", fake.fn);
+      const deps = buildDeps({ LEGISLATION_NZ_API_KEY: KEY, ...env }, () => undefined);
+      await deps.client.getVersion(id);
+      await deps.client.getVersion(id);
+      expect(fake.calls, JSON.stringify(env)).toHaveLength(fetches);
+      expect(deps.textCache !== undefined, JSON.stringify(env)).toBe(textCache);
+    }
+    vi.unstubAllGlobals();
   });
 
   it("uses the process by default (no key in this test environment)", () => {

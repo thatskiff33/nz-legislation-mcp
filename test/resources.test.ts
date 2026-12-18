@@ -5,7 +5,7 @@ import { createServer } from "../src/server.js";
 import type { ToolDeps } from "../src/tools/shared.js";
 import { json, status, type Step } from "./api/fake-fetch.js";
 import { bigAct, loadXml } from "./text/xml.js";
-import { deps as makeDeps } from "./tools/harness.js";
+import { cachedDeps, deps as makeDeps, testClock } from "./tools/harness.js";
 
 const WORK = "act_public_1976_33";
 const V2014 = `${WORK}_en_2014-01-01`;
@@ -58,6 +58,7 @@ describe("resource templates", () => {
       "legislation://version/{version_id}/contents",
       "legislation://version/{version_id}/section/{section}",
       "legislation://version/{version_id}/schedule/{schedule}",
+      "legislation://version/{version_id}/provision/{provision_id}",
     ]);
     expect(resourceTemplates.every((t) => t.mimeType === "text/markdown")).toBe(true);
     expect((await c.listResources()).resources).toEqual([]);
@@ -117,6 +118,71 @@ describe("resource templates", () => {
     );
   });
 
+  it("reads a provision by its ID: a section, a clause whose label repeats, and a part", async () => {
+    const id = "act_public_2098_1_en_2098-01-01";
+    const work = "act_public_2098_1";
+    const { client: c } = await connect(
+      [record(V2014), record(id, work), record(id, work), record(id, work), record(id, work)],
+      { [V2014]: WAITANGI, [id]: loadXml("provision-ids-act-2098-earlier.xml") },
+    );
+    const uri = `legislation://version/${V2014}/provision/DLM5865754`;
+    const section = await c.readResource({ uri });
+    expect(section.contents[0]).toMatchObject({ uri, mimeType: "text/markdown" });
+    // The same text as the section resource gives for its label.
+    expect(textOf(section)).toContain(
+      "# Waitangi Day Act 1976, section 6A: Relationship with Holidays Act 2003",
+    );
+    const read = async (provisionId: string): Promise<string> =>
+      textOf(await c.readResource({ uri: `legislation://version/${id}/provision/${provisionId}` }));
+    const clause = await read("DLM9000024");
+    expect(clause).toContain(
+      "# Provision IDs Act 2098, clause 1 of Part 2 of schedule 1: Notice form",
+    );
+    expect(clause).toContain("A notice must be dated.");
+    expect(clause).not.toContain("This label appears");
+    expect(await read("DLM9000010")).toContain("# Provision IDs Act 2098, Part 2: Rules");
+    expect(await read("DLM9000011")).toContain(
+      "# Provision IDs Act 2098, Subpart 1 of Part 2: Main rules",
+    );
+    // A part of a schedule is named with its schedule: part labels restart in each one.
+    expect(await read("DLM9000023")).toContain(
+      "# Provision IDs Act 2098, Part 2 of schedule 1: Notices",
+    );
+  });
+
+  it("reports an ID that the version does not have as not found", async () => {
+    const { client: c } = await connect([record(V2014)]);
+    const err = await c
+      .readResource({ uri: `legislation://version/${V2014}/provision/DLM1512304` })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProtocolError);
+    expect((err as ProtocolError).code).toBe(-32602);
+    expect((err as ProtocolError).message).toContain(
+      `No section, clause, schedule, part or subpart with the ID DLM1512304 was found in ${V2014}.`,
+    );
+  });
+
+  it("rejects a provision ID that is not in the ID format before any API call", async () => {
+    const { client: c, fake } = await connect();
+    for (const provisionId of [
+      "dlm439056",
+      "DLM",
+      "DLM439056%2F..%2Fx",
+      "DLM439056%23x",
+      "%3Cscript%3E",
+      "%20DLM439056",
+      "4",
+    ]) {
+      const err = await c
+        .readResource({ uri: `legislation://version/${V2014}/provision/${provisionId}` })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ProtocolError);
+      expect((err as ProtocolError).message).toContain("Invalid resource URI");
+      expect((err as ProtocolError).message).not.toContain("script");
+    }
+    expect(fake.calls).toHaveLength(0);
+  });
+
   it("rejects invalid identifiers and encodings before any API call", async () => {
     const { client: c, fake } = await connect();
     for (const uri of [
@@ -173,14 +239,57 @@ describe("resource formatting", () => {
   it("rewords tool-only advice when a label appears more than once", async () => {
     const id = "act_public_2099_3_en_2099-01-01";
     // The reader keeps scanning past a repealed match, so a repealed then a current section 1.
-    const prov = (part: string) =>
-      `<part><label>${part}</label><heading>Part ${part}</heading><prov${part === "1" ? ' deletion-status="repealed"' : ""}><label>1</label><heading>Rule ${part}</heading><prov.body><subprov><label/><para><text>Text ${part}.</text></para></subprov></prov.body></prov></part>`;
+    const prov = (part: string, attribute = "") =>
+      `<part><label>${part}</label><heading>Part ${part}</heading><prov${attribute}${part === "1" ? ' deletion-status="repealed"' : ""}><label>1</label><heading>Rule ${part}</heading><prov.body><subprov><label/><para><text>Text ${part}.</text></para></subprov></prov.body></prov></part>`;
     const xml = `<act><cover><title>Twice Act 2099</title></cover><body>${prov("1")}${prov("2")}</body></act>`;
     const { client: c } = await connect([record(id, "act_public_2099_3")], { [id]: xml });
     const text = textOf(await c.readResource({ uri: `legislation://version/${id}/section/1` }));
     expect(text).toContain("This label appears 2 times");
-    expect(text).toContain("use the get_provision_text tool with part and subpart");
-    expect(text).not.toContain("Pass part (and subpart) to choose another.");
+    expect(text).toContain(
+      "To read another, use the get_provision_text tool with part and subpart (a section resource URI cannot choose).",
+    );
+    expect(text).not.toContain("Pass part");
+    expect(text).not.toContain("provision_id");
+
+    // Where a duplicate has an ID, the provision resource can choose it too.
+    const withIds = `<act><cover><title>Twice Act 2099</title></cover><body>${prov("1", ' id="DLM1"')}${prov("2", ' id="DLM2"')}</body></act>`;
+    const { client: other } = await connect([record(id, "act_public_2099_3")], { [id]: withIds });
+    const named = textOf(
+      await other.readResource({ uri: `legislation://version/${id}/section/1` }),
+    );
+    expect(named).toContain(
+      "in Part 1 (repealed), provision_id DLM1; in Part 2, provision_id DLM2",
+    );
+    expect(named).toContain(
+      "To read another, use the get_provision_text tool with part and subpart or with its provision_id, or the provision resource with its provision_id (a section resource URI cannot choose).",
+    );
+    expect(named).not.toContain("Pass part");
+  });
+
+  it("uses the cache, says when a kept copy was fetched, and points to the tool for a refresh", async () => {
+    const clock = testClock(Date.parse("2026-12-18T03:10:00Z"));
+    const cached = cachedDeps([record(V2014)], clock.now, { [V2014]: WAITANGI });
+    const { client: c } = await connect([], {}, cached.deps);
+    const fetched =
+      "The oldest part was fetched from PCO on 18 December 2026 at 4:10 pm NZDT (about 3 hours ago).";
+    const section = `legislation://version/${V2014}/section/2`;
+    const contents = `legislation://version/${V2014}/contents`;
+
+    expect(textOf(await c.readResource({ uri: section }))).not.toContain("cache");
+    clock.at(clock.now() + 3 * 60 * 60_000);
+    const again = textOf(await c.readResource({ uri: section }));
+    expect(again).toContain(
+      `${fetched} To ask PCO again, use the get_provision_text tool with refresh: true (a resource read cannot ask for it).`,
+    );
+    const listed = textOf(await c.readResource({ uri: contents }));
+    expect(listed).toContain(
+      `${fetched} To ask PCO again, use the get_table_of_contents tool with refresh: true (a resource read cannot ask for it).`,
+    );
+    // A resource URI has no way to pass refresh, so the tool's wording is not repeated.
+    expect(again + listed).not.toContain("repeat the call");
+    // One API request and one download served the section twice; contents reads the XML itself.
+    expect(cached.fake.calls).toHaveLength(1);
+    expect(cached.downloads()).toBe(2);
   });
 
   it("omits the permalink for agency-published records", async () => {

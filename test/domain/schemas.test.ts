@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   FormatSchema,
+  ProvisionIdSchema,
+  RefreshSchema,
   SearchParamsSchema,
   SearchResponseSchema,
   toSearchQuery,
@@ -32,6 +34,18 @@ describe("identifier schemas", () => {
     expect(r.success).toBe(false);
     expect(r.error?.issues[0]?.message).toContain('Unknown subtype "member"');
     expect(VersionIdSchema.safeParse("act_public_2007_97").success).toBe(false);
+  });
+
+  it("accepts and trims a provision ID, and refuses any other form with the parser's message", () => {
+    expect(ProvisionIdSchema.parse(" DLM1512304 ")).toBe("DLM1512304");
+    expect(ProvisionIdSchema.parse("LMS268923")).toBe("LMS268923");
+    for (const bad of ["dlm1512304", "DLM", "DLM1512304/x", "act_public_2007_97", ""]) {
+      const r = ProvisionIdSchema.safeParse(bad);
+      expect(r.success).toBe(false);
+      expect(r.error?.issues.map((issue) => issue.message)).toEqual([
+        "provision_id must be DLM or LMS (capital letters) followed by 1 to 12 digits, e.g. DLM1512304.",
+      ]);
+    }
   });
 });
 
@@ -125,6 +139,29 @@ describe("toSearchQuery", () => {
 
   it("ignores keys explicitly set to undefined", () => {
     expect(toSearchQuery({ search_term: undefined, page: 3 }).toString()).toBe("page=3");
+  });
+
+  it("never sends refresh to the API: it is an option of the tool call", () => {
+    for (const refresh of [true, false]) {
+      const params = SearchParamsSchema.parse({ search_term: "tax", refresh });
+      expect(params.refresh).toBe(refresh);
+      expect(toSearchQuery(params).toString()).toBe("search_term=tax");
+    }
+  });
+});
+
+describe("refresh", () => {
+  it("is an optional true or false on searches and version lists, described for the model", () => {
+    expect(RefreshSchema.description).toBe(
+      "Set true to ask PCO again instead of using this server's cached copy. Use it when it matters whether something was published recently. Default false.",
+    );
+    expect(SearchParamsSchema.shape.refresh).toBe(RefreshSchema);
+    expect(VersionListParamsSchema.shape.refresh).toBe(RefreshSchema);
+    const work = { work_id: "act_public_2007_97" };
+    expect(VersionListParamsSchema.parse(work).refresh).toBeUndefined();
+    expect(VersionListParamsSchema.parse({ ...work, refresh: true }).refresh).toBe(true);
+    expect(VersionListParamsSchema.safeParse({ ...work, refresh: "yes" }).success).toBe(false);
+    expect(SearchParamsSchema.safeParse({ refresh: 1 }).success).toBe(false);
   });
 });
 
@@ -226,7 +263,11 @@ describe("search parameters match the API spec", () => {
         Object.fromEntries(Object.keys(SearchParamsSchema.shape).map((k) => [k, 1])),
       ).keys(),
     ];
-    expect(sent.length).toBe(Object.keys(SearchParamsSchema.shape).length);
+    // Every input is sent except refresh, which is an option of the tool call, not of the API.
+    const inputs = Object.keys(SearchParamsSchema.shape);
+    expect(inputs).toContain("refresh");
+    expect(sent).not.toContain("refresh");
+    expect(sent.length).toBe(inputs.length - 1);
     for (const name of sent) expect(documented).toContain(name);
   });
 });
