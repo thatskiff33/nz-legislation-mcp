@@ -241,7 +241,7 @@ Requests refused for the reasons below are logged at `warn` level as `request re
 - `batch_rejected`
 - `not_local` (local mode without sign-in)
 
-Tokens that fail verification are logged separately as `access token refused`, with the error class and code only (never the token). A request with no token at all is normal sign-in discovery and is not logged.
+Tokens that fail verification are logged separately as `access token refused`, with the error class and code only (never the token). A request with no token at all is normal sign-in discovery and is not logged. Nor is a token up to 30 seconds past its expiry: it is refused with 401 (`Token has expired`) by a check that writes no log record.
 
 Each reason (and each token error code) is logged at most once a minute, so a flood of bad requests cannot flood the log. The next record carries `suppressedSinceLast` with the number not logged in between. Within that minute only the first refusal's details are kept.
 

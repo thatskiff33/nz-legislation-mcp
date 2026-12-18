@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { serveHttp, type HttpIo } from "../../src/http/serve.js";
 import { DUMMY_KEY } from "../dummy-key.js";
 import { fakeFetch } from "../api/fake-fetch.js";
+import { expectInvalidToken, NOT_VALID } from "./challenge.js";
+import { keyServer, publish } from "./key-server.js";
+import { testKeys } from "./keys.js";
 
 const remote = {
   LEGISLATION_NZ_API_KEY: DUMMY_KEY,
@@ -49,6 +52,33 @@ function io(
     fetch: fetchFn,
   };
   return { value, stderr, handlers, rejections, close, listen };
+}
+
+/** Starts the server with OAuth, its signing keys at `jwks`; `post` sends a tools/list call. */
+async function startWithKeySet(jwks: URL) {
+  let handler: Parameters<HttpIo["listen"]>[0] | undefined;
+  const listen: HttpIo["listen"] = (h) => {
+    handler = h;
+    return Promise.resolve({ close: vi.fn() } as unknown as Server);
+  };
+  const t = io(remote, fakeFetch(metadata({ jwks_uri: jwks.href })).fn, listen);
+  expect(await serveHttp(t.value)).toBeUndefined();
+  const post = (token: string) =>
+    handler?.(
+      new Request("https://mcp.example.com/mcp", {
+        method: "POST",
+        headers: {
+          host: "mcp.example.com",
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-06-18",
+        },
+        body: '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}',
+      }),
+      { remoteAddress: "192.0.2.1" },
+    );
+  return { t, post };
 }
 
 describe("serveHttp", () => {
@@ -115,7 +145,7 @@ describe("serveHttp", () => {
       }),
       { remoteAddress: "192.0.2.1" },
     );
-    expect(res?.status).toBe(401);
+    expectInvalidToken(res, NOT_VALID);
     const logged = t.stderr.join("");
     expect(logged).toContain('"message":"access token refused"');
     expect(logged).toContain('"code":"ERR_JWS_INVALID"');
@@ -132,6 +162,51 @@ describe("serveHttp", () => {
       );
     }
     expect(t.stderr.join("").split('"message":"access token refused"')).toHaveLength(2);
+  });
+
+  it("fetches signing keys from the key set address, and refuses tokens while it is failing", async () => {
+    const k = await testKeys();
+    let working = false;
+    const server = await keyServer((res) => {
+      if (working) publish(k.jwks)(res);
+      else res.writeHead(500).end();
+    });
+    const { t, post } = await startWithKeySet(server.url);
+    try {
+      const token = await k.mint({ sub: "me" });
+      // A valid token cannot be checked without keys, so it is refused, and the log says why.
+      expectInvalidToken(await post(token), NOT_VALID);
+      const logged = t.stderr.join("");
+      expect(logged).toContain('"message":"access token refused"');
+      expect(logged).toContain('"error":"JOSEError","code":"ERR_JOSE_GENERIC"');
+      expect(logged).not.toContain(token);
+      // Once the key set answers again, the same token is served.
+      working = true;
+      expect((await post(token))?.status).toBe(200);
+      expect(server.hits()).toBe(2);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("refuses a token just past its expiry without a log record", async () => {
+    const k = await testKeys();
+    const server = await keyServer(publish(k.jwks));
+    const { t, post } = await startWithKeySet(server.url);
+    try {
+      const seconds = Math.floor(Date.now() / 1000);
+      // Inside the verifier's 30 seconds of tolerance: the MCP SDK's expiry check refuses it,
+      // and that check has no log.
+      const recent = await k.mint({ sub: "me" }, { expiresIn: seconds - 10 });
+      expectInvalidToken(await post(recent), "Token has expired");
+      expect(t.stderr.join("")).not.toContain("refused");
+      // Beyond the tolerance the verifier refuses it, and that is logged.
+      const old = await k.mint({ sub: "me" }, { expiresIn: seconds - 120 });
+      expectInvalidToken(await post(old), "The access token has expired.");
+      expect(t.stderr.join("")).toContain('"error":"JWTExpired","code":"ERR_JWT_EXPIRED"');
+    } finally {
+      await server.close();
+    }
   });
 
   it("uses a configured JWKS URL instead of the discovered one", async () => {

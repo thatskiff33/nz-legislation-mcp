@@ -30,6 +30,11 @@ const ALGORITHMS = [
   "ES512",
   "EdDSA",
 ];
+/**
+ * Allowed by jose on nbf, on an iat in the future and on the maximum age. It gives no extra life
+ * past exp: the SDK's bearer check (requireBearerAuth in app.ts) tests expiresAt again with no
+ * tolerance, so a token this verifier accepts up to 30 seconds past exp is refused there.
+ */
 const CLOCK_TOLERANCE_SECONDS = 30;
 /** Longest accepted token age (from iat); access tokens are short-lived. */
 const MAX_TOKEN_AGE = "24h";

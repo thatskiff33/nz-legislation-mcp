@@ -7,6 +7,7 @@ import { createHttpApp, subjectHash, type HttpApp } from "../../src/http/app.js"
 import { loadHttpConfig } from "../../src/http/config.js";
 import type { Logger } from "../../src/logger.js";
 import { deps } from "../tools/harness.js";
+import { expectInvalidToken, NOT_VALID } from "./challenge.js";
 import { ISSUER, RESOURCE, SUBJECT, testKeys } from "./keys.js";
 
 const AS: OAuthMetadata = {
@@ -169,7 +170,7 @@ describe("refusal logging", () => {
     const { app, records } = await oauthApp("1");
     const post = () =>
       app.fetch(request("/mcp", { authorization: "Bearer junk" }, "{}"), { remoteAddress: IP });
-    for (let i = 0; i < 5; i += 1) expect((await post()).status).toBe(401);
+    for (let i = 0; i < 5; i += 1) expectInvalidToken(await post(), NOT_VALID);
     expect(refusals(records)).toEqual([]);
     expect((await post()).status).toBe(429);
     expect(refusals(records).map((r) => r.fields)).toEqual([{ reason: "rate_limited_ip" }]);
