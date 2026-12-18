@@ -1,4 +1,7 @@
-/** get_provision_text: the text of one section, schedule clause or schedule. */
+/**
+ * get_provision_text: the text of one section, schedule clause or schedule, chosen by label, or
+ * of one section, clause, schedule, part or subpart chosen by its DLM or LMS ID.
+ */
 import { z } from "zod";
 import { cacheLifetimes, FetchTracker, MemoryCache, nextMark } from "../api/cache.js";
 import { ApiError } from "../api/errors.js";
@@ -19,10 +22,14 @@ import {
   describeTarget,
   scopeHint,
   duplicatesNote,
+  idNotFound,
   provisionInfo,
   ProvisionInfoSchema,
   ProvisionShape,
+  refineProvision,
+  selectorOf,
   suggestLabels,
+  type Selector,
   TEXT_SOURCE_NOTE,
   versionInfo,
   VersionInfoShape,
@@ -75,25 +82,14 @@ interface Rendered {
 async function readCached(
   deps: ToolDeps,
   versionId: string,
-  args: {
-    section?: string | undefined;
-    schedule?: string | undefined;
-    part?: string | undefined;
-    subpart?: string | undefined;
-    include_history?: boolean | undefined;
-    refresh?: boolean | undefined;
-  },
+  selector: Selector,
+  args: { include_history?: boolean | undefined; refresh?: boolean | undefined },
   signal: AbortSignal,
   tracker: FetchTracker,
 ): Promise<Rendered> {
-  const key = JSON.stringify([
-    versionId,
-    args.section,
-    args.schedule,
-    args.part,
-    args.subpart,
-    args.include_history === true,
-  ]);
+  // The key is the version and the whole target (labels, or the one ID), so a rendering chosen
+  // by ID and one chosen by label are kept apart, and neither can be served for the other.
+  const key = JSON.stringify([versionId, selector.target, args.include_history === true]);
   const refresh = args.refresh === true;
   const cached = deps.textCache?.read(key, refresh ? tracker.started : undefined);
   if (cached !== undefined) {
@@ -103,12 +99,7 @@ async function readCached(
   let doc: ReadResult;
   try {
     doc = await readLegislation(deps.xml(versionId, signal), {
-      target: {
-        section: args.section,
-        schedule: args.schedule,
-        part: args.part,
-        subpart: args.subpart,
-      },
+      target: selector.target,
       includeHistory: args.include_history === true,
     });
   } catch (error) {
@@ -137,6 +128,20 @@ async function readCached(
     deps.textCache?.delete(key);
   }
   return rendered;
+}
+
+/**
+ * The warning for text from XML that stopped being readable part-way. By label, a later
+ * provision with the same label may have been missed. By ID that cannot happen (one element has
+ * the ID), so the warning is about the text only.
+ */
+function incompleteNote(selector: Selector, repealed: boolean): string {
+  if (selector.id !== undefined) {
+    return "The official XML of this version could not be read to the end, so this text may be incomplete. Try again, or check the version on legislation.govt.nz.";
+  }
+  return repealed
+    ? "The official XML of this version could not be read to the end. What was found is a repealed marker, but a live provision with the same label later in the document may have been missed, so do not rely on this provision being repealed. Try again, or check the version on legislation.govt.nz."
+    : "The official XML of this version could not be read to the end, so this text may be incomplete, or a later provision with the same label may have been missed. Try again, or check the version on legislation.govt.nz.";
 }
 
 function nonNull<T>(value: T | null): T[] {
@@ -179,9 +184,7 @@ const InputSchema = z
   })
   .superRefine((args, ctx) => {
     refineSelector(args, ctx);
-    if (args.section === undefined && args.schedule === undefined) {
-      ctx.addIssue({ code: "custom", message: "Provide section, schedule, or both." });
-    }
+    refineProvision(args, ctx);
   });
 
 const OutputSchema = z.object({
@@ -205,6 +208,7 @@ const OutputSchema = z.object({
       schedule: z.string().optional(),
       part: z.string().optional(),
       subpart: z.string().optional(),
+      provision_id: z.string().optional(),
       include_history: z.boolean().optional(),
     })
     .nullable()
@@ -226,6 +230,8 @@ export const getProvisionText = defineTool({
   description: [
     "Get the text of one section, a clause in a schedule, or a whole schedule, from the official XML.",
     "Choose the version with work_id (+ as_at, default today in New Zealand) or version_id. Labels come from get_table_of_contents.",
+    "In place of the labels you can give provision_id (a DLM or LMS ID from get_table_of_contents or an earlier result): it picks one provision exactly, also where a label repeats, and can select a whole part or subpart.",
+    "The result's provision gives that ID with two links: provision_permalink (dated: cite this) and latest_url (always the newest version that contains the provision).",
     "Long text is paged: continue with the continue_with arguments from the previous page, so all pages come from one version and provision (or raise max_chars for very long provisions such as definitions sections).",
     SAME_TOTAL_HINT,
     "Repealed provisions are marked [Repealed]; quoted words appear in quotation marks.",
@@ -234,11 +240,16 @@ export const getProvisionText = defineTool({
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, deps, signal) {
+    // Before any request: an ID that is not in the ID format is refused here too.
+    const selector = selectorOf(args);
     const tracker = new FetchTracker();
     const selected = await selectVersion(args, deps, signal, tracker);
     const { record } = selected;
-    const doc = await readCached(deps, record.version_id, args, signal, tracker);
+    const doc = await readCached(deps, record.version_id, selector, args, signal, tracker);
     if (doc.found === null || doc.text === null) {
+      if (selector.id !== undefined) {
+        throw new ToolInputError(idNotFound(selector.id, [record.version_id]));
+      }
       const what = describeTarget(args.section, args.schedule);
       const scoped = args.part !== undefined || args.subpart !== undefined;
       const where = scoped ? ` within ${describeScope(args.part, args.subpart)}` : "";
@@ -258,7 +269,7 @@ export const getProvisionText = defineTool({
       ...versionInfo(record),
       title: cleanText(doc.title === "" ? record.title : doc.title),
       permalink: permalink(record.version_id),
-      provision: provisionInfo(doc.found),
+      provision: provisionInfo(doc.found, record.version_id),
       text: doc.text.slice(offset, end),
       offset,
       next_offset: end < doc.text.length ? end : null,
@@ -270,10 +281,15 @@ export const getProvisionText = defineTool({
               version_id: record.version_id,
               offset: end,
               max_chars: maxChars,
-              ...(args.section === undefined ? {} : { section: args.section }),
-              ...(args.schedule === undefined ? {} : { schedule: args.schedule }),
-              ...(args.part === undefined ? {} : { part: args.part }),
-              ...(args.subpart === undefined ? {} : { subpart: args.subpart }),
+              // The same selector as this page: the ID alone, or the labels.
+              ...(selector.id === undefined
+                ? {
+                    ...(args.section === undefined ? {} : { section: args.section }),
+                    ...(args.schedule === undefined ? {} : { schedule: args.schedule }),
+                    ...(args.part === undefined ? {} : { part: args.part }),
+                    ...(args.subpart === undefined ? {} : { subpart: args.subpart }),
+                  }
+                : { provision_id: selector.id }),
               ...(args.include_history === true ? { include_history: true } : {}),
             }
           : null,
@@ -281,18 +297,13 @@ export const getProvisionText = defineTool({
       notes: [
         TEXT_SOURCE_NOTE,
         ...selected.notes,
-        // After a part-read, "repealed" is not stated flatly: the marker may not be the whole story.
-        ...(doc.found.repealed && !doc.incomplete
+        // After a part-read by label, "repealed" is not stated flatly: the marker may not be the
+        // whole story. By ID it is: the marker is on the one element that has the ID.
+        ...(doc.found.repealed && (!doc.incomplete || selector.id !== undefined)
           ? ["This provision has been repealed; only a marker remains in this version."]
           : []),
         ...nonNull(duplicatesNote(doc.matches, doc.found)),
-        ...(doc.incomplete
-          ? [
-              doc.found.repealed
-                ? "The official XML of this version could not be read to the end. What was found is a repealed marker, but a live provision with the same label later in the document may have been missed, so do not rely on this provision being repealed. Try again, or check the version on legislation.govt.nz."
-                : "The official XML of this version could not be read to the end, so this text may be incomplete, or a later provision with the same label may have been missed. Try again, or check the version on legislation.govt.nz.",
-            ]
-          : []),
+        ...(doc.incomplete ? [incompleteNote(selector, doc.found.repealed)] : []),
         // A later page chosen by date could come from a newer version than the first page.
         ...(offset > 0 && args.version_id === undefined
           ? [

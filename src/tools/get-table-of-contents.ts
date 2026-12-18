@@ -14,6 +14,7 @@ import {
   defineTool,
   permalink,
   PermalinkSchema,
+  provisionIdOf,
   READ_ONLY_API_TOOL,
 } from "./shared.js";
 import {
@@ -82,6 +83,14 @@ const EntrySchema = z.object({
     .describe(
       'Enclosing parts and subparts, e.g. ["Part 2", "Subpart 1"], to pass as part and subpart.',
     ),
+  // Only the ID, not the two links built from it: a listing can have 500 entries, and the links
+  // would more than double it. get_provision_text returns both links for one provision.
+  provision_id: z
+    .string()
+    .nullable()
+    .describe(
+      "The entry's DLM or LMS ID in the official XML, e.g. DLM1512304; null if it has none. Pass the ID of a section, clause, schedule, part or subpart as provision_id to get_provision_text or compare_versions to select exactly that entry (a cross-heading cannot be read on its own). Where permalink is not null, permalink followed by # and this ID opens the entry in this version; get_provision_text returns that link and a latest_url.",
+    ),
 });
 
 const OutputSchema = z.object({
@@ -108,6 +117,7 @@ function toEntry(e: OutlineEntry): z.output<typeof EntrySchema> {
     schedule: e.schedule === null ? null : cleanText(e.schedule),
     repealed: e.repealed,
     within: e.within.map(describeEnclosing),
+    provision_id: provisionIdOf(e.id),
   };
 }
 
@@ -117,6 +127,7 @@ export const getTableOfContents = defineTool({
   description: [
     "List the structure of a version of NZ legislation: parts, subparts, cross-headings, sections and schedules, with labels to pass to get_provision_text.",
     "Choose the version with work_id (+ as_at) or version_id. For large Acts, pass part to list one Part's sections (with subpart for one subpart: subpart numbers often restart in each Part), or schedule to list one schedule's clauses. Each entry's within names its enclosing parts and subparts.",
+    "Each entry's provision_id is its DLM or LMS ID, which get_provision_text and compare_versions accept in place of labels.",
   ].join(" "),
   inputSchema: InputSchema,
   outputSchema: OutputSchema,

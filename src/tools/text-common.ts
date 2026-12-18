@@ -1,13 +1,24 @@
 /** Shared pieces for the tools that read legislation text. */
 import { z } from "zod";
-import { cleanText, versionDate } from "./shared.js";
+import {
+  cleanText,
+  provisionIdOf,
+  provisionLinks,
+  ProvisionLinksShape,
+  ToolInputError,
+  versionDate,
+} from "./shared.js";
 import {
   normalisePartLabel,
   type Enclosing,
   type Match,
+  type MatchedEntry,
   type OutlineEntry,
+  type Target,
 } from "../text/document.js";
 import type { VersionRecord } from "../api/client.js";
+import { parseProvisionId, type ProvisionId } from "../domain/ids.js";
+import { ProvisionIdSchema } from "../domain/schemas.js";
 
 /** Upper bound for section/schedule labels supplied by the caller. */
 const MAX_LABEL_LENGTH = 40;
@@ -44,10 +55,76 @@ export const ProvisionShape = {
   schedule: LabelSchema.optional().describe(
     'Schedule label, e.g. "1". With section, finds a clause inside that schedule; alone, the whole schedule. Use "" for an unnumbered schedule.',
   ),
+  provision_id: ProvisionIdSchema.optional().describe(
+    'The DLM or LMS ID of one provision, e.g. "DLM1512304" (capital letters), from a provision_id in get_table_of_contents or an earlier result. Give it in place of section, schedule, part and subpart, never with them. It selects one whole section, clause, schedule, part or subpart, also where a label repeats or has changed. Subsections have no ID.',
+  ),
 };
 
+/** The arguments of {@link ProvisionShape}, as a tool receives them. */
+interface ProvisionArgs {
+  readonly section?: string | undefined;
+  readonly schedule?: string | undefined;
+  readonly part?: string | undefined;
+  readonly subpart?: string | undefined;
+  readonly provision_id?: string | undefined;
+}
+
+/**
+ * What a tool says when it is given no way to pick a provision.
+ *
+ * @internal Exported for tests.
+ */
+export const NO_SELECTOR = "Provide section, schedule (or both), or provision_id.";
+/**
+ * What a tool says when it is given an ID and a label.
+ *
+ * @internal Exported for tests.
+ */
+export const BOTH_SELECTORS =
+  "Give either provision_id, or section and schedule (with part and subpart), not both: an ID already picks one provision.";
+
+/** Cross-field rules for {@link ProvisionShape}: labels or an ID, and at least one of them. */
+export function refineProvision(args: ProvisionArgs, ctx: z.RefinementCtx): void {
+  const labelled = [args.section, args.schedule, args.part, args.subpart].some(
+    (value) => value !== undefined,
+  );
+  if (args.provision_id !== undefined && labelled) {
+    ctx.addIssue({ code: "custom", message: BOTH_SELECTORS });
+  } else if (
+    args.provision_id === undefined &&
+    args.section === undefined &&
+    args.schedule === undefined
+  ) {
+    ctx.addIssue({ code: "custom", message: NO_SELECTOR });
+  }
+}
+
+/** How a tool call picks its provision: by labels, or by one parsed ID (`id`). */
+export interface Selector {
+  readonly target: Target;
+  /** The parsed ID when the provision is chosen by ID; otherwise undefined. */
+  readonly id: ProvisionId | undefined;
+}
+
+/**
+ * Turns a tool's provision arguments into what the reader matches. An ID is parsed again here,
+ * so nothing but a parsed ID reaches the reader, a cache key, a message or a link, also for a
+ * caller that did not go through the input schema. With an ID, the labels are not used.
+ */
+export function selectorOf(args: ProvisionArgs): Selector {
+  if (args.provision_id === undefined) {
+    const { section, schedule, part, subpart } = args;
+    return { target: { section, schedule, part, subpart }, id: undefined };
+  }
+  const parsed = parseProvisionId(args.provision_id);
+  if (!parsed.ok) throw new ToolInputError(parsed.error);
+  return { target: { id: parsed.value }, id: parsed.value };
+}
+
 export const ProvisionInfoSchema = z.object({
-  kind: z.enum(["section", "schedule"]),
+  kind: z
+    .enum(["section", "schedule", "part", "subpart"])
+    .describe("A part or subpart can only be chosen by provision_id."),
   label: z.string(),
   heading: z.string(),
   schedule: z.string().nullable().describe("Schedule label if the provision is in a schedule."),
@@ -57,16 +134,22 @@ export const ProvisionInfoSchema = z.object({
   within: z
     .array(z.string())
     .describe('Enclosing parts and subparts, outermost first, e.g. ["Part 2", "Subpart 1"].'),
+  ...ProvisionLinksShape,
 });
 
-export function provisionInfo(entry: OutlineEntry): z.output<typeof ProvisionInfoSchema> {
+/** Describes a matched provision, with its ID and links into the version it was read from. */
+export function provisionInfo(
+  entry: MatchedEntry,
+  versionId: string,
+): z.output<typeof ProvisionInfoSchema> {
   return {
-    kind: entry.kind === "schedule" ? "schedule" : "section",
+    kind: entry.kind,
     label: cleanText(entry.label),
     heading: cleanText(entry.heading),
     schedule: entry.schedule === null ? null : cleanText(entry.schedule),
     repealed: entry.repealed,
     within: entry.within.map(describeEnclosing),
+    ...provisionLinks(versionId, entry.id),
   };
 }
 
@@ -138,11 +221,54 @@ export function describeTarget(section: string | undefined, schedule: string | u
   return `schedule ${schedule === "" || schedule === undefined ? "(unnumbered)" : schedule}`;
 }
 
+/**
+ * What a matched element is, in words: "section 5", "clause 3 of schedule 1", "schedule 2",
+ * "Part 2" or "Subpart 1". Only the parts that name it (kind, label, schedule) are read, so an
+ * outline entry and a tool's `provision` output both fit.
+ */
+export function describeProvision(provision: {
+  readonly kind: MatchedEntry["kind"];
+  readonly label: string;
+  readonly schedule: string | null;
+}): string {
+  const label = cleanText(provision.label);
+  if (provision.kind === "part" || provision.kind === "subpart") {
+    return describeEnclosing({ kind: provision.kind, label });
+  }
+  if (provision.kind === "schedule") return describeTarget(undefined, label);
+  return describeTarget(
+    label === "" ? "(unnumbered)" : label,
+    provision.schedule === null ? undefined : cleanText(provision.schedule),
+  );
+}
+
+/**
+ * The message when no selectable element has the ID. It gives no reason as fact: the ID may be
+ * another document's, or belong to something these versions do not have. `versionIds` are the
+ * versions that were read (one, or the two sides of a comparison).
+ */
+export function idNotFound(id: ProvisionId, versionIds: readonly string[]): string {
+  const [first, second] = versionIds;
+  const where =
+    second === undefined
+      ? { place: String(first), has: "this version does not have" }
+      : {
+          place: `either version (${String(first)} and ${second})`,
+          has: "neither version has",
+        };
+  return `No section, clause, schedule, part or subpart with the ID ${id} was found in ${where.place}. The ID may belong to other legislation, or to a provision that ${where.has}. Cross-headings, definitions and the document itself have IDs too, but cannot be read on their own. Use get_table_of_contents to see the IDs in a version.`;
+}
+
 /** A note when the same label matched more than once, explaining which was used. */
 export function duplicatesNote(matches: readonly Match[], chosen: OutlineEntry): string | null {
   if (matches.length < 2) return null;
-  const describe = (e: OutlineEntry): string =>
+  const place = (e: OutlineEntry): string =>
     `${e.within.length > 0 ? `in ${e.within.map(describeEnclosing).join(" > ")}` : "at the top level"}${e.repealed ? " (repealed)" : ""}`;
+  // Each match's ID, where it has one, so the caller can name the one it wants exactly.
+  const describe = (e: OutlineEntry): string => {
+    const id = provisionIdOf(e.id);
+    return `${place(e)}${id === null ? "" : `, provision_id ${id}`}`;
+  };
   const list = matches.map((m) => describe(m.entry)).join("; ");
   const how =
     chosen.kind === "schedule"

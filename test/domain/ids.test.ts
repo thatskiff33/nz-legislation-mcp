@@ -4,9 +4,12 @@ import {
   formatVersionId,
   formatWorkId,
   MAX_ID_LENGTH,
+  parseProvisionId,
   parseVersionId,
   parseWorkId,
+  provisionUrls,
   websiteUrl,
+  type ProvisionId,
   type VersionId,
 } from "../../src/domain/ids.js";
 import { ID_SUBTYPES } from "../../src/domain/vocabulary.js";
@@ -36,6 +39,12 @@ describe("identifiers from live API responses", () => {
     expect(formatVersionId(mustParseVersion(id))).toBe(id);
   });
 });
+
+function mustParseProvision(id: string): ProvisionId {
+  const r = parseProvisionId(id);
+  if (!r.ok) throw new Error(r.error);
+  return r.value;
+}
 
 describe("parseWorkId", () => {
   it("parses a public Act", () => {
@@ -231,5 +240,95 @@ describe("websiteUrl", () => {
   it("returns undefined for provisional (agency) identifiers", () => {
     const v = mustParseVersion("secondary-legislation_agency-drafted_~2026_~346285_en_~2026-10-30");
     expect(websiteUrl(v, "pdf")).toBeUndefined();
+  });
+});
+
+describe("parseProvisionId", () => {
+  it.each(["DLM1", "DLM1512304", "LMS268923", "LMS123456789012"])("accepts %s", (id) => {
+    expect(parseProvisionId(id)).toEqual({ ok: true, value: id });
+  });
+
+  it.each([
+    "",
+    "DLM",
+    "LMS",
+    "1512304",
+    // Lower or mixed case is refused, not corrected.
+    "dlm1512304",
+    "Dlm1512304",
+    "lms268923",
+    // Thirteen digits.
+    "DLM1234567890123",
+    "XYZ1512304",
+    "DLM15123a",
+    "DLM-1512304",
+    "DLM 1512304",
+    " DLM1512304",
+    "DLM1512304 ",
+    "DLM1512304\n",
+    "DLM1512304/",
+    "DLM1512304/../../etc",
+    "DLM1512304#x",
+    "DLM1512304?x=1",
+    "DLM%31",
+    // Full-width digits, and a long s that upper-cases to S.
+    "DLM１５１２３０４",
+    "LM\u017F268923",
+    "DLM1512304\u200b",
+  ])("rejects %j", (input) => {
+    const r = parseProvisionId(input);
+    expect(r.ok).toBe(false);
+  });
+
+  it("explains the format without repeating the input", () => {
+    const r = parseProvisionId("<script>alert(1)</script>");
+    expect(r).toEqual({
+      ok: false,
+      error:
+        "provision_id must be DLM or LMS (capital letters) followed by 1 to 12 digits, e.g. DLM1512304.",
+    });
+  });
+
+  it("never throws, and accepts only DLM or LMS and digits", { timeout: 20_000 }, () => {
+    fc.assert(
+      fc.property(fc.string({ maxLength: 40 }), (s) => {
+        const r = parseProvisionId(s);
+        if (r.ok) expect(s).toMatch(/^(DLM|LMS)[0-9]{1,12}$/);
+      }),
+      { examples: [["DLM1512304"], ["LMS268923"]] },
+    );
+  });
+});
+
+describe("provisionUrls", () => {
+  const id = mustParseProvision("LMS268923");
+
+  it("builds the dated deep link and the latest link", () => {
+    expect(provisionUrls(mustParseVersion("act_public_2021_7_en_2026-03-17"), id)).toEqual({
+      dated: "https://www.legislation.govt.nz/act/public/2021/7/en/2026-03-17/#LMS268923",
+      latest: "https://www.legislation.govt.nz/act/public/2021/7/en/latest/LMS268923",
+    });
+  });
+
+  it("puts the letters after a version date in the dated link, and never in the latest link", () => {
+    const version = mustParseVersion("act_public_2007_97_en_2025-11-27B");
+    expect(provisionUrls(version, mustParseProvision("DLM1512304"))).toEqual({
+      dated: "https://www.legislation.govt.nz/act/public/2007/97/en/2025-11-27B/#DLM1512304",
+      latest: "https://www.legislation.govt.nz/act/public/2007/97/en/latest/DLM1512304",
+    });
+  });
+
+  it("extends the version's own dated page address", () => {
+    const version = mustParseVersion("secondary-legislation_pco-drafted_2020_14_en_2021-10-28");
+    const urls = provisionUrls(version, id);
+    expect(urls?.dated).toBe(`${String(websiteUrl(version, "html"))}#LMS268923`);
+    expect(urls?.latest).toBe(
+      "https://www.legislation.govt.nz/secondary-legislation/pco-drafted/2020/14/en/latest/LMS268923",
+    );
+  });
+
+  it("returns undefined for provisional (agency) identifiers", () => {
+    const v = mustParseVersion("secondary-legislation_agency-drafted_~2026_~346285_en_~2026-10-30");
+    expect(provisionUrls(v, id)).toBeUndefined();
   });
 });

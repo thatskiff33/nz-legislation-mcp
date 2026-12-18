@@ -8,6 +8,9 @@
  *   legislation://version/{version_id}/contents           table of contents
  *   legislation://version/{version_id}/section/{section}  one section
  *   legislation://version/{version_id}/schedule/{schedule} one schedule
+ *   legislation://version/{version_id}/provision/{provision_id}
+ *                                    one section, clause, schedule, part or subpart, by its
+ *                                    DLM or LMS ID
  */
 import {
   ProtocolError,
@@ -28,7 +31,7 @@ import {
   type ToolDefinition,
   type ToolDeps,
 } from "./tools/shared.js";
-import { TEXT_SOURCE_NOTE } from "./tools/text-common.js";
+import { describeProvision, TEXT_SOURCE_NOTE } from "./tools/text-common.js";
 
 /** Longest text a resource returns; longer provisions point to the paged tool. */
 const MAX_RESOURCE_CHARS = 50_000;
@@ -102,7 +105,7 @@ function forResource(note: string, tool: string): string {
   return note
     .replace(
       "Pass part (and subpart) to choose another.",
-      "To read another, use the get_provision_text tool with part and subpart (resource URIs cannot choose).",
+      "To read another, use the get_provision_text tool with part and subpart, or with its provision_id (a section resource URI cannot choose).",
     )
     .replace(
       REFRESH_HINT,
@@ -161,9 +164,8 @@ async function readProvision(
     deps,
     signal,
   );
-  const where = out.provision.kind === "schedule" ? "Schedule" : "Section";
   return markdown(uri, [
-    `# ${out.title}, ${where.toLowerCase()} ${out.provision.label}: ${out.provision.heading}`,
+    `# ${out.title}, ${describeProvision(out.provision)}: ${out.provision.heading}`,
     "",
     versionLine(out.version_id, out.permalink),
     "",
@@ -226,6 +228,26 @@ export function registerResources(server: McpServer, deps: ToolDeps): void {
       readProvision(
         uri,
         { version_id: single(variables, "version_id"), schedule: single(variables, "schedule") },
+        deps,
+        ctx.mcpReq.signal,
+      ),
+  );
+  server.registerResource(
+    "legislation-provision",
+    template("legislation://version/{version_id}/provision/{provision_id}"),
+    {
+      title: "Text of a provision, by its ID",
+      description:
+        'One section, schedule clause, schedule, part or subpart of a version of NZ legislation, chosen by its DLM or LMS ID, e.g. "DLM439056" (a provision_id from the table of contents).',
+      mimeType: MIME,
+    },
+    (uri, variables, ctx) =>
+      readProvision(
+        uri,
+        {
+          version_id: single(variables, "version_id"),
+          provision_id: single(variables, "provision_id"),
+        },
         deps,
         ctx.mcpReq.signal,
       ),

@@ -58,6 +58,7 @@ describe("resource templates", () => {
       "legislation://version/{version_id}/contents",
       "legislation://version/{version_id}/section/{section}",
       "legislation://version/{version_id}/schedule/{schedule}",
+      "legislation://version/{version_id}/provision/{provision_id}",
     ]);
     expect(resourceTemplates.every((t) => t.mimeType === "text/markdown")).toBe(true);
     expect((await c.listResources()).resources).toEqual([]);
@@ -115,6 +116,63 @@ describe("resource templates", () => {
     expect(text).toMatch(
       /\[Text continues: \d+ more characters\. Use the get_provision_text tool with these arguments: \{"version_id":"act_public_2099_2_en_2099-01-01","offset":50000,"max_chars":50000,"schedule":"1"\}\.\]/u,
     );
+  });
+
+  it("reads a provision by its ID: a section, a clause whose label repeats, and a part", async () => {
+    const id = "act_public_2098_1_en_2098-01-01";
+    const work = "act_public_2098_1";
+    const { client: c } = await connect(
+      [record(V2014), record(id, work), record(id, work), record(id, work)],
+      { [V2014]: WAITANGI, [id]: loadXml("provision-ids-act-2098-earlier.xml") },
+    );
+    const uri = `legislation://version/${V2014}/provision/DLM5865754`;
+    const section = await c.readResource({ uri });
+    expect(section.contents[0]).toMatchObject({ uri, mimeType: "text/markdown" });
+    // The same text as the section resource gives for its label.
+    expect(textOf(section)).toContain(
+      "# Waitangi Day Act 1976, section 6A: Relationship with Holidays Act 2003",
+    );
+    const read = async (provisionId: string): Promise<string> =>
+      textOf(await c.readResource({ uri: `legislation://version/${id}/provision/${provisionId}` }));
+    const clause = await read("DLM9000024");
+    expect(clause).toContain("# Provision IDs Act 2098, clause 1 of schedule 1: Notice form");
+    expect(clause).toContain("A notice must be dated.");
+    expect(clause).not.toContain("This label appears");
+    expect(await read("DLM9000010")).toContain("# Provision IDs Act 2098, Part 2: Rules");
+    expect(await read("DLM9000011")).toContain("# Provision IDs Act 2098, Subpart 1: Main rules");
+  });
+
+  it("reports an ID that the version does not have as not found", async () => {
+    const { client: c } = await connect([record(V2014)]);
+    const err = await c
+      .readResource({ uri: `legislation://version/${V2014}/provision/DLM1512304` })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProtocolError);
+    expect((err as ProtocolError).code).toBe(-32602);
+    expect((err as ProtocolError).message).toContain(
+      `No section, clause, schedule, part or subpart with the ID DLM1512304 was found in ${V2014}.`,
+    );
+  });
+
+  it("rejects a provision ID that is not in the ID format before any API call", async () => {
+    const { client: c, fake } = await connect();
+    for (const provisionId of [
+      "dlm439056",
+      "DLM",
+      "DLM439056%2F..%2Fx",
+      "DLM439056%23x",
+      "%3Cscript%3E",
+      "%20DLM439056",
+      "4",
+    ]) {
+      const err = await c
+        .readResource({ uri: `legislation://version/${V2014}/provision/${provisionId}` })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ProtocolError);
+      expect((err as ProtocolError).message).toContain("Invalid resource URI");
+      expect((err as ProtocolError).message).not.toContain("script");
+    }
+    expect(fake.calls).toHaveLength(0);
   });
 
   it("rejects invalid identifiers and encodings before any API call", async () => {

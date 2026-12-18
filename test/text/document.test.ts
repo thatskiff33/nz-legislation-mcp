@@ -6,6 +6,9 @@ import { chunked, loadXml } from "./xml.js";
 const WAITANGI = loadXml("waitangi-day-act-1976.xml");
 const ITA = loadXml("income-tax-act-2007-parts-a-b.xml");
 const SYNTH = loadXml("synthetic-structures.xml");
+const HSWA = loadXml("health-and-safety-at-work-act-2015-parts-1-2.xml");
+const REAL = loadXml("real-extracts.xml");
+const IDS_EARLIER = loadXml("provision-ids-act-2098-earlier.xml");
 
 describe("outline", () => {
   it("reads title, sections and an unnumbered schedule (real Act)", async () => {
@@ -585,5 +588,177 @@ describe("review follow-ups", () => {
     const doc = await readLegislation(chunked(xml), { target: { schedule: "21" } });
     expect(doc.matches.map((m) => m.entry.repealed)).toEqual([true, false]);
     expect(doc.text).toBe("21 Current");
+  });
+});
+
+describe("matching by ID (issue #117)", () => {
+  const byId = (xml: string, id: string) => readLegislation(chunked(xml), { target: { id } });
+
+  it("finds a section by its ID, with the text its label gives (real Act)", async () => {
+    const doc = await byId(WAITANGI, "DLM5865754");
+    expect(doc.found).toMatchObject({ kind: "section", label: "6A", id: "DLM5865754" });
+    const byLabel = await readLegislation(chunked(WAITANGI), { target: { section: "6A" } });
+    expect(doc.text).toBe(byLabel.text);
+    expect(doc.matches).toHaveLength(1);
+  });
+
+  it("finds a repealed section and a whole schedule by ID (real Act)", async () => {
+    const repealed = await byId(WAITANGI, "DLM439058");
+    expect(repealed.found).toMatchObject({ label: "5", repealed: true });
+    expect(repealed.text).toBe("5 Application to terms of employment [Repealed]");
+    const schedule = await byId(WAITANGI, "DLM439068");
+    expect(schedule.found).toMatchObject({ kind: "schedule", label: "" });
+    const byLabel = await readLegislation(chunked(WAITANGI), { target: { schedule: "" } });
+    expect(schedule.text).toBe(byLabel.text);
+  });
+
+  it("picks one schedule clause where the label repeats across the schedule's parts", async () => {
+    // By label, clause 1 of schedule 1 matches twice (once in each part).
+    const byLabel = await readLegislation(chunked(IDS_EARLIER), {
+      target: { section: "1", schedule: "1" },
+    });
+    expect(byLabel.matches).toHaveLength(2);
+    const second = await byId(IDS_EARLIER, "DLM9000024");
+    expect(second.matches).toHaveLength(1);
+    expect(second.found).toMatchObject({
+      kind: "section",
+      label: "1",
+      schedule: "1",
+      within: [{ kind: "part", label: "2" }],
+    });
+    expect(second.text).toBe("1 Notice form\nA notice must be dated.");
+    expect((await byId(IDS_EARLIER, "DLM9000022")).text).toBe(
+      "1 Application form\nAn application must be in writing.",
+    );
+  });
+
+  it("reads a whole part and a whole subpart, headed with the word (real Act)", async () => {
+    const part = await byId(HSWA, "DLM5976893");
+    expect(part.found).toMatchObject({ kind: "part", label: "2", within: [] });
+    expect(part.text?.split("\n").slice(0, 3)).toEqual([
+      "Part 2 Health and safety duties",
+      "Subpart 1 Key principles relating to duties",
+      "30 Management of risks",
+    ]);
+    expect(part.text).toContain("\nSubpart 2 Duties of PCBUs\n36 Primary duty of care\n");
+    // Nothing of Part 1.
+    expect(part.text).not.toContain("Application of Act to the Crown");
+
+    const subpart = await byId(HSWA, "DLM5976669");
+    expect(subpart.found).toMatchObject({
+      kind: "subpart",
+      label: "2",
+      within: [{ kind: "part", label: "1" }],
+    });
+    expect(subpart.text?.split("\n").slice(0, 3)).toEqual([
+      "Subpart 2 Application of Act",
+      "5 Application of Act to the Crown",
+      "(1) This Act binds the Crown.",
+    ]);
+    expect(subpart.text).not.toContain("Purpose");
+  });
+
+  it("reads one part of a schedule (real extract)", async () => {
+    const doc = await byId(REAL, "LMS199576");
+    expect(doc.found).toMatchObject({ kind: "part", label: "B", schedule: "21" });
+    const lines = doc.text?.split("\n") ?? [];
+    expect(lines[0]).toBe(
+      "Part B Activities that are excluded from the definition of supporting research and development activity",
+    );
+    expect(lines[1]).toBe(
+      "1 Preproduction activities, including demonstration of commercial viability and tooling up.",
+    );
+  });
+
+  it("does not add the word to a part label that already has it, or to an empty one", async () => {
+    const xml =
+      "<act><body/><schedule.group><schedule><label>1</label><heading>Rates</heading><schedule.misc>" +
+      '<head1 id="DLM71" type="part"><label>Part A</label><heading>First</heading><para><text>Alpha</text></para></head1>' +
+      '<head1 id="DLM72" type="part"><label>Subpart 2</label><heading>Second</heading><para><text>Beta</text></para></head1>' +
+      '<head1 id="DLM73" type="part"><label/><heading>Third</heading><para><text>Gamma</text></para></head1>' +
+      "</schedule.misc></schedule></schedule.group></act>";
+    expect((await byId(xml, "DLM71")).text).toBe("Part A First\nAlpha");
+    expect((await byId(xml, "DLM72")).text).toBe("Subpart 2 Second\nBeta");
+    expect((await byId(xml, "DLM73")).text).toBe("Third\nGamma");
+  });
+
+  it("returns nothing, with the full outline, for an ID the document does not have", async () => {
+    const doc = await byId(WAITANGI, "DLM1512304");
+    expect(doc.found).toBeNull();
+    expect(doc.text).toBeNull();
+    expect(doc.matches).toEqual([]);
+    expect(doc.outline).toHaveLength(9);
+  });
+
+  it("does not select a cross-heading, the document itself, or a provision of another Act", async () => {
+    // A cross-heading has an ID in the outline, but no text of its own.
+    const outline = await readLegislation(chunked(REAL), { fullOutline: true });
+    expect(outline.outline.find((e) => e.id === "DLM1512398")?.kind).toBe("crosshead");
+    expect((await byId(REAL, "DLM1512398")).found).toBeNull();
+    // The root element's ID (the Act itself).
+    expect((await byId(WAITANGI, "DLM439048")).found).toBeNull();
+    // A provision quoted in an amendment is not a provision of this Act.
+    const quoting =
+      '<act><body><prov id="DLM81"><label>1</label><heading>H</heading><prov.body><subprov><label/><para><text>replace by:</text><amend><prov id="DLM82"><label>23</label><heading>Quoted</heading></prov></amend></para></subprov></prov.body></prov></body></act>';
+    expect((await byId(quoting, "DLM82")).found).toBeNull();
+    expect((await byId(quoting, "DLM81")).text).toContain("23 Quoted");
+  });
+
+  it("matches the ID exactly", async () => {
+    // "DLM43905" is the start of several IDs in this Act, and lower case is another string.
+    expect((await byId(WAITANGI, "DLM43905")).found).toBeNull();
+    expect((await byId(WAITANGI, "dlm439056")).found).toBeNull();
+    expect((await byId(WAITANGI, "DLM439056")).found?.label).toBe("4");
+  });
+
+  it("selects an element that has no label of its own, which a label never can", async () => {
+    const xml =
+      "<act><body/><schedule.group>" +
+      '<schedule id="DLM91"><heading>Unlabelled</heading><para><text>x</text></para></schedule>' +
+      '<schedule id="DLM92" deletion-status="repealed"><para><text>y</text></para></schedule>' +
+      "</schedule.group></act>";
+    const headed = await byId(xml, "DLM91");
+    expect(headed.found).toMatchObject({ kind: "schedule", label: "", heading: "Unlabelled" });
+    expect(headed.text).toBe("Unlabelled\nx");
+    const bare = await byId(xml, "DLM92");
+    expect(bare.found).toMatchObject({ kind: "schedule", label: "", heading: "", repealed: true });
+    expect(bare.text).toBe("y\n[Repealed]");
+  });
+
+  it("takes only an element's first label as its own", async () => {
+    const xml =
+      '<act><body><prov id="DLM95"><label>1</label><label>stray</label><heading>H</heading><prov.body><subprov><label/><para><text>x</text></para></subprov></prov.body></prov></body></act>';
+    const doc = await byId(xml, "DLM95");
+    expect(doc.found?.heading).toBe("H");
+    expect(doc.text).toBe("1 H\nx");
+  });
+
+  it("stops at the match: it does not read on for another element with the same ID or label", async () => {
+    // A malformed document that repeats an ID: the first element is the one returned.
+    const twice =
+      '<act><body><prov id="DLM93"><label>1</label><heading>First</heading></prov><prov id="DLM93"><label>2</label><heading>Second</heading></prov></body></act>';
+    const doc = await byId(twice, "DLM93");
+    expect(doc.matches).toHaveLength(1);
+    expect(doc.text).toBe("1 First");
+
+    const chunksFor = async (target: { id: string } | { section: string; schedule: string }) => {
+      let chunksRead = 0;
+      async function* counting(): AsyncGenerator<string> {
+        for await (const c of chunked(IDS_EARLIER, 100)) {
+          chunksRead += 1;
+          yield c;
+        }
+      }
+      await readLegislation(counting(), { target });
+      return chunksRead;
+    };
+    // By label the reader carries on to the end of the schedule, looking for the label again.
+    const byLabel = await chunksFor({ section: "1", schedule: "1" });
+    const byIdRead = await chunksFor({ id: "DLM9000022" });
+    expect(byIdRead).toBeLessThan(byLabel);
+    // A whole schedule by label is read to the end of the document; by ID, to its own end.
+    let all = 0;
+    for await (const chunk of chunked(IDS_EARLIER, 100)) all += chunk.length > 0 ? 1 : 0;
+    expect(await chunksFor({ id: "DLM9000001" })).toBeLessThan(all / 2);
   });
 });
