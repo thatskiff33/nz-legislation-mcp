@@ -9,5 +9,7 @@ server.json
 .claude-plugin/
 plugins/
 packaging/
+# The MCP list snapshot (test/generated.test.ts) is also kept as JSON.stringify writes it.
+spec/mcp-lists.json
 .release-please-manifest.json
 CHANGELOG.md

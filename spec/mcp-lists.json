@@ -1,0 +1,1589 @@
+{
+  "protocolVersion": "2025-11-25",
+  "tools/list": {
+    "tools": [
+      {
+        "name": "search_legislation",
+        "title": "Search NZ legislation",
+        "description": "Search New Zealand Acts, Bills, secondary legislation (regulations, orders, rules, etc.) and amendment papers on legislation.govt.nz. Search titles (search_field=title) or full text (search_field=content), or omit search_term to browse by filters. Type-specific filters (act_*, bill_*, instrument_*) require the matching legislation_type. Returns work_id values for get_legislation (which gives links) and list_versions. Results are paged: per_page up to 50 (default 20).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "search_term": {
+              "description": "Words to search for. Stemming is on (levy matches levies); wrap a word or phrase in double quotes for an exact match. Omit to browse by filters alone.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]*$"
+            },
+            "search_field": {
+              "description": "Search titles only (title) or the full text (content).",
+              "type": "string",
+              "enum": [
+                "title",
+                "content"
+              ]
+            },
+            "legislation_type": {
+              "description": "Kind of legislation.",
+              "type": "string",
+              "enum": [
+                "act",
+                "bill",
+                "secondary_legislation",
+                "amendment_paper"
+              ]
+            },
+            "legislation_status": {
+              "description": "in_force, not_in_force or no_value (no_value: status not recorded, e.g. bills).",
+              "type": "string",
+              "enum": [
+                "in_force",
+                "not_in_force",
+                "no_value"
+              ]
+            },
+            "act_type": {
+              "description": "Only with legislation_type=act.",
+              "type": "string",
+              "enum": [
+                "public",
+                "private",
+                "imperial",
+                "local",
+                "provincial"
+              ]
+            },
+            "act_status": {
+              "description": "Only with legislation_type=act.",
+              "type": "string",
+              "enum": [
+                "in_force",
+                "not_in_force",
+                "repealed"
+              ]
+            },
+            "act_classification": {
+              "description": "Only with legislation_type=act.",
+              "type": "string",
+              "enum": [
+                "principal",
+                "amendment"
+              ]
+            },
+            "bill_type": {
+              "description": "Only with legislation_type=bill.",
+              "type": "string",
+              "enum": [
+                "government",
+                "local",
+                "member",
+                "private"
+              ]
+            },
+            "bill_status": {
+              "description": "Only with legislation_type=bill.",
+              "type": "string",
+              "enum": [
+                "current",
+                "enacted",
+                "terminated"
+              ]
+            },
+            "instrument_type_group": {
+              "description": "Only with legislation_type=secondary_legislation.",
+              "type": "string",
+              "enum": [
+                "regulations",
+                "order",
+                "rules",
+                "code",
+                "bylaws",
+                "determination",
+                "exemption",
+                "notice",
+                "instrument",
+                "other_type"
+              ]
+            },
+            "instrument_status": {
+              "description": "Only with legislation_type=secondary_legislation.",
+              "type": "string",
+              "enum": [
+                "expired",
+                "in_force",
+                "not_yet_in_force",
+                "revoked",
+                "superseded"
+              ]
+            },
+            "instrument_classification": {
+              "description": "Only with legislation_type=secondary_legislation.",
+              "type": "string",
+              "enum": [
+                "principal",
+                "amendment"
+              ]
+            },
+            "administering_agency": {
+              "description": "Exact agency name as listed on legislation.govt.nz, e.g. \"Inland Revenue Department\".",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]*$"
+            },
+            "publisher": {
+              "description": "\"Parliamentary Counsel Office\" (all Acts, Bills, amendment papers and PCO-drafted secondary legislation) or \"Agency\" (agency-published secondary legislation from a pilot service; records may be inaccurate or incomplete).",
+              "type": "string",
+              "enum": [
+                "Agency",
+                "Parliamentary Counsel Office"
+              ]
+            },
+            "sort_by": {
+              "description": "Sort order. most_recently_updated sorts by latest version date, newest first.",
+              "type": "string",
+              "enum": [
+                "title_asc",
+                "title_desc",
+                "year_asc",
+                "year_desc",
+                "most_recently_updated"
+              ]
+            },
+            "page": {
+              "description": "Page number, starting at 1.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "per_page": {
+              "description": "Results per page, 1 to 50. Default 20.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "refresh": {
+              "description": "Set true to ask PCO again instead of using this server's cached copy. Use it when it matters whether something was published recently. Default false.",
+              "type": "boolean"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "page": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "per_page": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "has_more": {
+              "type": "boolean"
+            },
+            "results": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "work_id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "latest_matching_version_id": {
+                    "type": "string"
+                  },
+                  "version_date": {
+                    "description": "As-at date of that version (YYYY-MM-DD).",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "is_latest_version": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "provisional_id": {
+                    "type": "boolean",
+                    "description": "True if the identifiers may change (agency records)."
+                  },
+                  "permalink": {
+                    "description": "Dated legislation.govt.nz link to exactly this version (use it in citations); it does not move when the law is amended. Null for agency-published records.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "legislation_type": {
+                    "description": "act, bill, secondary_legislation or amendment_paper.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "legislation_status": {
+                    "description": "Current status (today, not as at any date): in_force, not_in_force or no_value.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "type_status": {
+                    "description": "Current type-specific status (today): act_status, bill_status or instrument_status, e.g. repealed.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "category": {
+                    "description": "Sub-category: act_type, bill_type or instrument_type_group.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "classification": {
+                    "description": "principal or amendment, where recorded.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "publisher": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "administering_agencies": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "agency_pilot_record": {
+                    "type": "boolean",
+                    "description": "True for agency-published records from PCO's pilot service, which may be inaccurate or incomplete."
+                  }
+                },
+                "required": [
+                  "work_id",
+                  "title",
+                  "latest_matching_version_id",
+                  "version_date",
+                  "is_latest_version",
+                  "provisional_id",
+                  "permalink",
+                  "legislation_type",
+                  "legislation_status",
+                  "type_status",
+                  "category",
+                  "classification",
+                  "publisher",
+                  "administering_agencies",
+                  "agency_pilot_record"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "total",
+            "page",
+            "per_page",
+            "has_more",
+            "results",
+            "notes"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "title": "Search NZ legislation",
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      {
+        "name": "get_legislation",
+        "title": "Get a version of NZ legislation",
+        "description": "Get metadata and links for one version of a piece of NZ legislation. Pass work_id (from search_legislation) for the version as at a date (as_at, default today in New Zealand), or pass a specific version_id. A version dated D shows the law as at D; amendments made later with retrospective effect are not included, so check newer versions for past tax years. For bills, versions are parliamentary stages, not law in force.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "work_id": {
+              "type": "string",
+              "description": "Work identifier from search_legislation, e.g. act_public_2007_97 (Income Tax Act 2007)."
+            },
+            "version_id": {
+              "type": "string",
+              "description": "Version identifier from get_legislation or list_versions, e.g. act_public_2007_97_en_2025-05-29."
+            },
+            "as_at": {
+              "description": "Date (YYYY-MM-DD): use the version as at this date. Only with work_id. Defaults to today in New Zealand.",
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            "refresh": {
+              "description": "Set true to ask PCO again instead of using this server's cached copy. Use it when it matters whether something was published recently. Default false.",
+              "type": "boolean"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "work_id": {
+              "type": "string"
+            },
+            "version_id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "version_date": {
+              "description": "As-at date of this version (YYYY-MM-DD).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "as_at": {
+              "description": "The date the version was chosen for, if by work_id.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "is_latest_version": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "newer_versions_exist": {
+              "description": "True if versions dated after as_at exist (later amendments, or later bill stages).",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "provisional_id": {
+              "type": "boolean"
+            },
+            "permalink": {
+              "description": "Dated legislation.govt.nz link to exactly this version (use it in citations); it does not move when the law is amended. Null for agency-published records.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "legislation_type": {
+              "description": "act, bill, secondary_legislation or amendment_paper.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "legislation_status": {
+              "description": "Current status (today, not as at any date): in_force, not_in_force or no_value.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type_status": {
+              "description": "Current type-specific status (today): act_status, bill_status or instrument_status, e.g. repealed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "category": {
+              "description": "Sub-category: act_type, bill_type or instrument_type_group.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "classification": {
+              "description": "principal or amendment, where recorded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "publisher": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "administering_agencies": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "agency_pilot_record": {
+              "type": "boolean",
+              "description": "True for agency-published records from PCO's pilot service, which may be inaccurate or incomplete."
+            },
+            "links": {
+              "type": "object",
+              "properties": {
+                "html": {
+                  "type": "string"
+                },
+                "pdf": {
+                  "type": "string"
+                },
+                "xml": {
+                  "type": "string"
+                },
+                "pdf_original_scan": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "description": "Dated links to exactly this version on legislation.govt.nz (they do not change when the law is amended). Agency-published records may link to agency websites instead."
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "work_id",
+            "version_id",
+            "title",
+            "version_date",
+            "as_at",
+            "is_latest_version",
+            "newer_versions_exist",
+            "provisional_id",
+            "permalink",
+            "legislation_type",
+            "legislation_status",
+            "type_status",
+            "category",
+            "classification",
+            "publisher",
+            "administering_agencies",
+            "agency_pilot_record",
+            "links",
+            "notes"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "title": "Get a version of NZ legislation",
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      {
+        "name": "list_versions",
+        "title": "List versions of a work",
+        "description": "List the versions of one work (e.g. an Act as at each amendment date), newest first by default. Each version_id can be passed to get_legislation. Use per_page up to 100 and page to go further back. To find the version in force on a particular date, prefer get_legislation with as_at. A letter after the date in a version_id (e.g. 2025-11-27B) is added to keep IDs unique: do not assume another version exists for that date, or that this one is later.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "work_id": {
+              "type": "string",
+              "description": "Work identifier from search_legislation, e.g. act_public_2007_97 (Income Tax Act 2007)."
+            },
+            "sort": {
+              "description": "desc (newest first, default) or asc.",
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "page": {
+              "description": "Page number, starting at 1.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "per_page": {
+              "description": "Results per page, 1 to 100. API default is 20.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "refresh": {
+              "description": "Set true to ask PCO again instead of using this server's cached copy. Use it when it matters whether something was published recently. Default false.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "work_id"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "work_id": {
+              "type": "string"
+            },
+            "total": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "page": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "per_page": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "has_more": {
+              "type": "boolean"
+            },
+            "versions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "version_id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "version_date": {
+                    "description": "As-at date (YYYY-MM-DD).",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "permalink": {
+                    "description": "Dated legislation.govt.nz link to exactly this version (use it in citations); it does not move when the law is amended. Null for agency-published records.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "links": {
+                    "type": "object",
+                    "properties": {
+                      "html": {
+                        "type": "string"
+                      },
+                      "pdf": {
+                        "type": "string"
+                      },
+                      "xml": {
+                        "type": "string"
+                      },
+                      "pdf_original_scan": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "description": "Dated links to exactly this version on legislation.govt.nz (they do not change when the law is amended). Agency-published records may link to agency websites instead."
+                  }
+                },
+                "required": [
+                  "version_id",
+                  "title",
+                  "version_date",
+                  "permalink",
+                  "links"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "work_id",
+            "total",
+            "page",
+            "per_page",
+            "has_more",
+            "versions",
+            "notes"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "title": "List versions of a work",
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      {
+        "name": "get_table_of_contents",
+        "title": "Table of contents",
+        "description": "List the structure of a version of NZ legislation: parts, subparts, cross-headings, sections and schedules, with labels to pass to get_provision_text. Choose the version with work_id (+ as_at) or version_id. For large Acts, pass part to list one Part's sections (with subpart for one subpart: subpart numbers often restart in each Part), or schedule to list one schedule's clauses. Each entry's within names its enclosing parts and subparts. Each entry's provision_id is its DLM or LMS ID, or null if it has none. get_provision_text and compare_versions accept the ID of a section, clause, schedule, part or subpart in place of labels (not the ID of a cross-heading).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "work_id": {
+              "type": "string",
+              "description": "Work identifier from search_legislation, e.g. act_public_2007_97 (Income Tax Act 2007)."
+            },
+            "version_id": {
+              "type": "string",
+              "description": "Version identifier from get_legislation or list_versions, e.g. act_public_2007_97_en_2025-05-29."
+            },
+            "as_at": {
+              "description": "Date (YYYY-MM-DD): use the version as at this date. Only with work_id. Defaults to today in New Zealand.",
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            "refresh": {
+              "description": "Set true to ask PCO again instead of using this server's cached copy. Use it when it matters whether something was published recently. Default false.",
+              "type": "boolean"
+            },
+            "part": {
+              "description": "Only list what is inside this Part (label, e.g. \"2\" or \"C\"). Large Acts list parts and subparts only unless you give one.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[A-Za-z0-9 .-]*$"
+            },
+            "subpart": {
+              "description": "Only list what is inside this Subpart (label, e.g. \"1\" or \"CB\"). Subpart numbers often restart in each Part, so give part as well.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[A-Za-z0-9 .-]*$"
+            },
+            "schedule": {
+              "description": "Only list what is inside this schedule (label, e.g. \"1\"; \"\" for an unnumbered schedule), including its clauses. Use it to find clause labels in large Acts.",
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^[A-Za-z0-9 .-]*$"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "work_id": {
+              "type": "string"
+            },
+            "version_id": {
+              "type": "string"
+            },
+            "version_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "permalink": {
+              "description": "Dated legislation.govt.nz link to exactly this version (use it in citations); it does not move when the law is amended. Null for agency-published records.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "scope": {
+              "type": "string",
+              "description": "What the entries cover."
+            },
+            "total_entries": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "Entries in the whole document."
+            },
+            "truncated": {
+              "type": "boolean",
+              "description": "True if more entries matched than are listed (at most 500); see notes for how to narrow."
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "part",
+                      "subpart",
+                      "crosshead",
+                      "section",
+                      "schedule"
+                    ]
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "type": "string"
+                  },
+                  "depth": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "schedule": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "repealed": {
+                    "type": "boolean"
+                  },
+                  "within": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Enclosing parts and subparts, e.g. [\"Part 2\", \"Subpart 1\"], to pass as part and subpart."
+                  },
+                  "provision_id": {
+                    "description": "The entry's DLM or LMS ID in the official XML, e.g. DLM1512304; null if it has none. Pass the ID of a section, clause, schedule, part or subpart as provision_id to get_provision_text or compare_versions to select exactly that entry (a cross-heading cannot be read on its own). Where permalink is not null, permalink followed by # and this ID should open the entry in this version; get_provision_text returns that link and a latest_url.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "label",
+                  "heading",
+                  "depth",
+                  "schedule",
+                  "repealed",
+                  "within",
+                  "provision_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "work_id",
+            "version_id",
+            "version_date",
+            "title",
+            "permalink",
+            "scope",
+            "total_entries",
+            "truncated",
+            "entries",
+            "notes"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "title": "Table of contents",
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      {
+        "name": "get_provision_text",
+        "title": "Text of a provision",
+        "description": "Get the text of one section, a clause in a schedule, or a whole schedule (or, by its ID, a whole part or subpart) from the official XML. Choose the version with work_id (+ as_at, default today in New Zealand) or version_id. Labels come from get_table_of_contents. In place of the labels you can give provision_id (a DLM or LMS ID from get_table_of_contents or an earlier result): it picks one provision exactly, also where a label repeats, and can select a whole part or subpart. The result's provision gives that ID with two links: provision_permalink (dated: cite this) and latest_url (an address that PCO says the website redirects to the newest version that contains the provision). Long text is paged: continue with the continue_with arguments from the previous page, so all pages come from one version and provision (or raise max_chars for very long provisions such as definitions sections). total_chars is the same on every page of one reading: if it changes between pages, the text has changed, so start again from offset 0. Repealed provisions are marked [Repealed]; quoted words appear in quotation marks.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "work_id": {
+              "type": "string",
+              "description": "Work identifier from search_legislation, e.g. act_public_2007_97 (Income Tax Act 2007)."
+            },
+            "version_id": {
+              "type": "string",
+              "description": "Version identifier from get_legislation or list_versions, e.g. act_public_2007_97_en_2025-05-29."
+            },
+            "as_at": {
+              "description": "Date (YYYY-MM-DD): use the version as at this date. Only with work_id. Defaults to today in New Zealand.",
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            "refresh": {
+              "description": "Set true to ask PCO again instead of using this server's cached copy. Use it when it matters whether something was published recently. Default false.",
+              "type": "boolean"
+            },
+            "part": {
+              "description": "Only look inside this Part (label, e.g. \"2\" or \"C\"). Use it when a label appears more than once, e.g. clause numbers repeated across the parts of a schedule. For subparts use subpart.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[A-Za-z0-9 .-]*$"
+            },
+            "subpart": {
+              "description": "Only look inside this Subpart (label, e.g. \"1\" or \"CB\"). Subpart numbers often restart in each Part, so give part as well to pick one.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[A-Za-z0-9 .-]*$"
+            },
+            "section": {
+              "description": "Section (or clause) label as printed, e.g. \"13\", \"6A\" or \"CA 1\".",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[A-Za-z0-9 .-]*$"
+            },
+            "schedule": {
+              "description": "Schedule label, e.g. \"1\". With section, finds a clause inside that schedule; alone, the whole schedule. Use \"\" for an unnumbered schedule.",
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^[A-Za-z0-9 .-]*$"
+            },
+            "provision_id": {
+              "description": "The DLM or LMS ID of one provision, e.g. \"DLM1512304\" (capital letters), from a provision_id in get_table_of_contents or an earlier result. Give it in place of section, schedule, part and subpart, never with them. It selects one whole section, clause, schedule, part or subpart, also where a label repeats or has changed. Subsections had no ID in the Acts checked.",
+              "type": "string"
+            },
+            "include_history": {
+              "description": "Include amendment history notes (default false).",
+              "type": "boolean"
+            },
+            "max_chars": {
+              "description": "Characters of text to return (default 15000).",
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 50000
+            },
+            "offset": {
+              "description": "Character offset to continue from. To continue, pass the continue_with arguments from the previous page, so every page comes from the same version and provision.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "work_id": {
+              "type": "string"
+            },
+            "version_id": {
+              "type": "string"
+            },
+            "version_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "permalink": {
+              "description": "Dated legislation.govt.nz link to exactly this version (use it in citations); it does not move when the law is amended. Null for agency-published records.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "provision": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "section",
+                    "schedule",
+                    "part",
+                    "subpart"
+                  ],
+                  "description": "A part or subpart can only be chosen by provision_id."
+                },
+                "label": {
+                  "type": "string"
+                },
+                "heading": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "description": "Schedule label if the provision is in a schedule.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "repealed": {
+                  "type": "boolean",
+                  "description": "True if this provision has been repealed (its text is just a marker)."
+                },
+                "within": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Enclosing parts and subparts, outermost first, e.g. [\"Part 2\", \"Subpart 1\"]."
+                },
+                "provision_id": {
+                  "description": "The provision's DLM or LMS ID in the official XML, e.g. DLM1512304. PCO says an ID stays with its element across versions, and that DLM IDs are unique across the corpus. Pass it as provision_id to get_provision_text or compare_versions to select exactly this provision, whatever its label. Null if the XML gives it no such ID.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provision_permalink": {
+                  "description": "Dated legislation.govt.nz link to this provision in exactly the version that was read: that version's permalink, then # and the provision_id (use it in citations). Null if the provision has no ID, and for agency-published records.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "latest_url": {
+                  "description": "PCO says legislation.govt.nz redirects this address to the newest version that contains the provision. That is website behaviour, not a documented API feature. It is not tied to one dated version, so what it shows can change. For a citation of what was read, use the dated permalink (provision_permalink). Null if the provision has no ID, and for agency-published records.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "label",
+                "heading",
+                "schedule",
+                "repealed",
+                "within",
+                "provision_id",
+                "provision_permalink",
+                "latest_url"
+              ],
+              "additionalProperties": false
+            },
+            "text": {
+              "type": "string"
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Offset of the next page, or null if this is the end."
+            },
+            "continue_with": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "version_id": {
+                      "type": "string"
+                    },
+                    "offset": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "max_chars": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "section": {
+                      "type": "string"
+                    },
+                    "schedule": {
+                      "type": "string"
+                    },
+                    "part": {
+                      "type": "string"
+                    },
+                    "subpart": {
+                      "type": "string"
+                    },
+                    "provision_id": {
+                      "type": "string"
+                    },
+                    "include_history": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "version_id",
+                    "offset",
+                    "max_chars"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Arguments for the next page: pass exactly these (version_id in place of work_id and as_at), so every page comes from the same version and the same provision. Null at the end. total_chars is the same on every page of one reading: if it changes between pages, the text has changed, so start again from offset 0."
+            },
+            "total_chars": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "Length of the whole provision text, in characters. The same on every page of one reading."
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "work_id",
+            "version_id",
+            "version_date",
+            "title",
+            "permalink",
+            "provision",
+            "text",
+            "offset",
+            "next_offset",
+            "continue_with",
+            "total_chars",
+            "notes"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "title": "Text of a provision",
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      {
+        "name": "compare_versions",
+        "title": "Compare a provision across versions",
+        "description": "Show what changed in one section, schedule clause or schedule (or, by its ID, one part or subpart) between two versions of a work, as a line diff. Give the earlier version by from_as_at or from_version_id, and the later by to_as_at or to_version_id (default today in New Zealand). In place of the labels you can give provision_id (a DLM or LMS ID from get_table_of_contents or an earlier result): the provision is then matched by its ID in both versions, so one whose label differs between them is compared as one provision, with a note of the two labels. Useful for 'what changed since' questions; it compares consolidated text, so check amending Acts for commencement and application details. Two versions with the same date can be compared by version_id, in either order.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "work_id": {
+              "type": "string",
+              "description": "The work to compare, from search_legislation."
+            },
+            "part": {
+              "description": "Only look inside this Part (label, e.g. \"2\" or \"C\"). Use it when a label appears more than once, e.g. clause numbers repeated across the parts of a schedule. For subparts use subpart.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[A-Za-z0-9 .-]*$"
+            },
+            "subpart": {
+              "description": "Only look inside this Subpart (label, e.g. \"1\" or \"CB\"). Subpart numbers often restart in each Part, so give part as well to pick one.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[A-Za-z0-9 .-]*$"
+            },
+            "section": {
+              "description": "Section (or clause) label as printed, e.g. \"13\", \"6A\" or \"CA 1\".",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[A-Za-z0-9 .-]*$"
+            },
+            "schedule": {
+              "description": "Schedule label, e.g. \"1\". With section, finds a clause inside that schedule; alone, the whole schedule. Use \"\" for an unnumbered schedule.",
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^[A-Za-z0-9 .-]*$"
+            },
+            "provision_id": {
+              "description": "The DLM or LMS ID of one provision, e.g. \"DLM1512304\" (capital letters), from a provision_id in get_table_of_contents or an earlier result. Give it in place of section, schedule, part and subpart, never with them. It selects one whole section, clause, schedule, part or subpart, also where a label repeats or has changed. Subsections had no ID in the Acts checked.",
+              "type": "string"
+            },
+            "from_as_at": {
+              "description": "Earlier date (YYYY-MM-DD).",
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            "from_version_id": {
+              "description": "Or: the earlier version exactly.",
+              "type": "string"
+            },
+            "to_as_at": {
+              "description": "Later date (YYYY-MM-DD). Defaults to today in New Zealand.",
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            "to_version_id": {
+              "description": "Or: the later version exactly.",
+              "type": "string"
+            },
+            "refresh": {
+              "description": "Set true to ask PCO again instead of using this server's cached copy. Use it when it matters whether something was published recently. Default false.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "work_id"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "work_id": {
+              "type": "string"
+            },
+            "provision": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "section",
+                    "schedule",
+                    "part",
+                    "subpart"
+                  ],
+                  "description": "A part or subpart can only be chosen by provision_id."
+                },
+                "label": {
+                  "type": "string"
+                },
+                "heading": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "description": "Schedule label if the provision is in a schedule.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "repealed": {
+                  "type": "boolean",
+                  "description": "True if this provision has been repealed (its text is just a marker)."
+                },
+                "within": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Enclosing parts and subparts, outermost first, e.g. [\"Part 2\", \"Subpart 1\"]."
+                },
+                "provision_id": {
+                  "description": "The provision's DLM or LMS ID in the official XML, e.g. DLM1512304. PCO says an ID stays with its element across versions, and that DLM IDs are unique across the corpus. Pass it as provision_id to get_provision_text or compare_versions to select exactly this provision, whatever its label. Null if the XML gives it no such ID.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provision_permalink": {
+                  "description": "Dated legislation.govt.nz link to this provision in exactly the version that was read: that version's permalink, then # and the provision_id (use it in citations). Null if the provision has no ID, and for agency-published records.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "latest_url": {
+                  "description": "PCO says legislation.govt.nz redirects this address to the newest version that contains the provision. That is website behaviour, not a documented API feature. It is not tied to one dated version, so what it shows can change. For a citation of what was read, use the dated permalink (provision_permalink). Null if the provision has no ID, and for agency-published records.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "label",
+                "heading",
+                "schedule",
+                "repealed",
+                "within",
+                "provision_id",
+                "provision_permalink",
+                "latest_url"
+              ],
+              "additionalProperties": false,
+              "description": "The provision as it is in the later (to) version, or in the earlier (from) version if the later does not have it. Its provision_permalink points into that version; its latest_url is not tied to a version. Each side's own ID and dated link are in from and to."
+            },
+            "from": {
+              "type": "object",
+              "properties": {
+                "work_id": {
+                  "type": "string"
+                },
+                "version_id": {
+                  "type": "string"
+                },
+                "version_date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "found": {
+                  "type": "boolean",
+                  "description": "Whether the provision is in this version."
+                },
+                "provision_id": {
+                  "description": "The DLM or LMS ID of the provision found in this version; null if it was not found or has no ID. If from and to give different IDs, or only one gives an ID, the IDs do not show that the two are the same provision (see notes).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provision_permalink": {
+                  "description": "Dated legislation.govt.nz link to the provision in this version (use it in citations). Null if provision_id is null, and for agency-published records.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "work_id",
+                "version_id",
+                "version_date",
+                "found",
+                "provision_id",
+                "provision_permalink"
+              ],
+              "additionalProperties": false
+            },
+            "to": {
+              "type": "object",
+              "properties": {
+                "work_id": {
+                  "type": "string"
+                },
+                "version_id": {
+                  "type": "string"
+                },
+                "version_date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "found": {
+                  "type": "boolean",
+                  "description": "Whether the provision is in this version."
+                },
+                "provision_id": {
+                  "description": "The DLM or LMS ID of the provision found in this version; null if it was not found or has no ID. If from and to give different IDs, or only one gives an ID, the IDs do not show that the two are the same provision (see notes).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provision_permalink": {
+                  "description": "Dated legislation.govt.nz link to the provision in this version (use it in citations). Null if provision_id is null, and for agency-published records.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "work_id",
+                "version_id",
+                "version_date",
+                "found",
+                "provision_id",
+                "provision_permalink"
+              ],
+              "additionalProperties": false
+            },
+            "same_version": {
+              "type": "boolean"
+            },
+            "changed": {
+              "type": "boolean"
+            },
+            "lines_added": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "Lines added across the whole comparison, including any left out of a cut diff."
+            },
+            "lines_removed": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "Lines removed across the whole comparison, including any left out of a cut diff."
+            },
+            "diff": {
+              "type": "string",
+              "description": "Changed lines only: \"- \" removed, \"+ \" added, \"  \" two lines of context, \"…\" between separate changes. Empty if nothing changed."
+            },
+            "diff_truncated": {
+              "type": "boolean",
+              "description": "True if the diff was cut to keep the result small, usually at a line boundary; a line cut part-way ends with \"[line cut]\". See notes."
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "work_id",
+            "provision",
+            "from",
+            "to",
+            "same_version",
+            "changed",
+            "lines_added",
+            "lines_removed",
+            "diff",
+            "diff_truncated",
+            "notes"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "title": "Compare a provision across versions",
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      {
+        "name": "get_api_quota",
+        "title": "API quota status",
+        "description": "Show how many Legislation API requests remain today for this API key (10,000 per day by default, resetting at midnight NZ time). Uses the last figures seen; makes no API call. A call answered from this server's cache makes no API request either, so the figures can be a day or more old. observed_at says when they were seen; if resets_at has passed, the quota has reset since then.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "known": {
+              "type": "boolean",
+              "description": "False until the first API call in this session."
+            },
+            "daily_limit": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "remaining": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "resets_at": {
+              "description": "ISO timestamp (midnight New Zealand time).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "observed_at": {
+              "description": "ISO timestamp of the API response these figures came from.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "known",
+            "daily_limit",
+            "remaining",
+            "resets_at",
+            "observed_at",
+            "note"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "title": "API quota status",
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        }
+      }
+    ]
+  },
+  "resources/list": {
+    "resources": []
+  },
+  "resources/templates/list": {
+    "resourceTemplates": [
+      {
+        "name": "legislation-contents",
+        "title": "Table of contents of a version",
+        "uriTemplate": "legislation://version/{version_id}/contents",
+        "description": "Parts, sections and schedules of one version of NZ legislation. version_id comes from search_legislation or get_legislation.",
+        "mimeType": "text/markdown"
+      },
+      {
+        "name": "legislation-section",
+        "title": "Text of a section",
+        "uriTemplate": "legislation://version/{version_id}/section/{section}",
+        "description": "One section of a version of NZ legislation, e.g. section \"13\" or \"CA 1\".",
+        "mimeType": "text/markdown"
+      },
+      {
+        "name": "legislation-schedule",
+        "title": "Text of a schedule",
+        "uriTemplate": "legislation://version/{version_id}/schedule/{schedule}",
+        "description": "One whole schedule of a version of NZ legislation, e.g. schedule \"1\".",
+        "mimeType": "text/markdown"
+      },
+      {
+        "name": "legislation-provision",
+        "title": "Text of a provision, by its ID",
+        "uriTemplate": "legislation://version/{version_id}/provision/{provision_id}",
+        "description": "One section, schedule clause, schedule, part or subpart of a version of NZ legislation, chosen by its DLM or LMS ID, e.g. \"DLM439056\" (a provision_id from the get_table_of_contents tool).",
+        "mimeType": "text/markdown"
+      }
+    ]
+  },
+  "prompts/list": {
+    "prompts": [
+      {
+        "name": "find_provision",
+        "title": "Find the provision on a topic",
+        "description": "Find and quote the NZ legislation provision that deals with a topic.",
+        "arguments": [
+          {
+            "name": "topic",
+            "description": "What you are looking for, e.g. 'when a company must file a return'.",
+            "required": true
+          },
+          {
+            "name": "legislation",
+            "description": "Act or regulations to search within, if known, e.g. 'Income Tax Act 2007'.",
+            "required": false
+          },
+          {
+            "name": "as_at",
+            "description": "Find the law as at this date (YYYY-MM-DD); default today.",
+            "required": false
+          }
+        ]
+      },
+      {
+        "name": "what_changed",
+        "title": "What changed since a date",
+        "description": "Explain how a piece of NZ legislation (or one provision) has changed since a date.",
+        "arguments": [
+          {
+            "name": "legislation",
+            "description": "The Act or regulations, e.g. 'Goods and Services Tax Act 1985'.",
+            "required": true
+          },
+          {
+            "name": "since",
+            "description": "Earlier date to compare from (YYYY-MM-DD).",
+            "required": true
+          },
+          {
+            "name": "provision",
+            "description": "A section, clause or schedule to compare, e.g. 'section 8'. Default: whole work.",
+            "required": false
+          }
+        ]
+      }
+    ]
+  }
+}

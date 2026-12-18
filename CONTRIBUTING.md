@@ -7,7 +7,7 @@ Thanks for helping. This project aims for a high bar on security and code qualit
 - Open or pick an issue before starting work. One pull request per issue.
 - Keep pull requests focused. Open them as drafts early.
 - Never commit API keys, `.env` files or real user data. Test fixtures must be sanitised.
-- Every change must pass `pnpm check`: typecheck, lint, format check, dead-code check (knip), tests with 100% line and branch coverage (including drift checks for generated files and docs), build.
+- Every change must pass `pnpm check`: typecheck, lint, format check, dead-code check (knip), tests with 100% line and branch coverage (including drift checks for generated files, the snapshot of the MCP lists, and docs), build.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and PR titles (for example `feat: add list_versions tool`).
 - Report security issues privately. See [SECURITY.md](SECURITY.md).
 
