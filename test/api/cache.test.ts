@@ -6,6 +6,7 @@ import {
   DEFAULT_CACHE_HOURS,
   FetchTracker,
   MemoryCache,
+  nextMark,
   RESPONSE_CACHE_MAX_CHARS,
 } from "../../src/api/cache.js";
 
@@ -47,33 +48,61 @@ describe("MemoryCache", () => {
     now = 700;
     cache.set("b", "second", 10_000);
     now = 900;
-    expect(cache.read("a")).toEqual({ value: "first", storedAt: 500 });
-    expect(cache.read("b")).toEqual({ value: "second", storedAt: 700 });
-    expect(cache.read("a")).toEqual({ value: "first", storedAt: 500 });
+    expect(cache.read("a")).toMatchObject({ value: "first", storedAt: 500 });
+    expect(cache.read("b")).toMatchObject({ value: "second", storedAt: 700 });
+    expect(cache.read("a")).toMatchObject({ value: "first", storedAt: 500 });
     // Storing again restarts both the stored time and the lifetime.
     cache.set("a", "again", 10_000);
-    expect(cache.read("a")).toEqual({ value: "again", storedAt: 900 });
+    expect(cache.read("a")).toMatchObject({ value: "again", storedAt: 900 });
     now = 10_700;
     expect(cache.read("b")).toBeUndefined();
-    expect(cache.read("a")).toEqual({ value: "again", storedAt: 900 });
+    expect(cache.read("a")).toMatchObject({ value: "again", storedAt: 900 });
     expect(cache.read("missing")).toBeUndefined();
   });
 
-  it("can be asked for nothing older than a given time, and keeps what it does not return", () => {
+  it("gives each entry a mark later than every mark before it, whatever the clock says", () => {
+    let now = 5000;
+    const cache = new MemoryCache(10, () => now);
+    const before = nextMark();
+    cache.set("a", 1, 10_000);
+    // The clock is set back before the next entry is stored.
+    now = 1000;
+    cache.set("b", 2, 10_000);
+    const after = nextMark();
+    const [a, b] = [cache.read("a"), cache.read("b")];
+    expect([a?.storedAt, b?.storedAt]).toEqual([5000, 1000]);
+    expect(before).toBeLessThan(a?.mark ?? NaN);
+    expect(a?.mark).toBeLessThan(b?.mark ?? NaN);
+    expect(b?.mark).toBeLessThan(after);
+    // A read does not change the mark; storing again gives a new, later one.
+    expect(cache.read("a")?.mark).toBe(a?.mark);
+    cache.set("a", 3, 10_000);
+    expect(cache.read("a")?.mark).toBeGreaterThan(after);
+  });
+
+  it("can be asked for nothing stored before a mark, and keeps what it does not return", () => {
     let now = 1000;
     const cache = new MemoryCache(10, () => now);
+    const before = nextMark();
     cache.set("a", "kept", 10_000);
+    const after = nextMark();
+    const stored = cache.read("a")?.mark ?? NaN;
     now = 3000;
-    expect(cache.read("a", 1000)).toEqual({ value: "kept", storedAt: 1000 });
-    expect(cache.read("a", 999)).toEqual({ value: "kept", storedAt: 1000 });
-    expect(cache.read("a", 1001)).toBeUndefined();
+    expect(cache.read("a", before)).toMatchObject({ value: "kept", storedAt: 1000 });
+    // The entry's own mark is not before itself.
+    expect(cache.read("a", stored)).toMatchObject({ value: "kept", mark: stored });
+    expect(cache.read("a", after)).toBeUndefined();
     expect(cache.read("a", Infinity)).toBeUndefined();
-    // Too old for that reader, but still there for one that does not mind.
-    expect(cache.read("a")).toEqual({ value: "kept", storedAt: 1000 });
+    // Stored too early for that reader, but still there for one that does not mind.
+    expect(cache.read("a")).toMatchObject({ value: "kept", storedAt: 1000 });
     expect(cache.size).toBe(1);
+    // The clock plays no part: set back, the entry is still older than the later mark.
+    now = 0;
+    expect(cache.read("a", after)).toBeUndefined();
+    expect(cache.read("a", before)).toMatchObject({ value: "kept" });
     // An expired entry is not returned whatever is asked.
     now = 11_000;
-    expect(cache.read("a", 0)).toBeUndefined();
+    expect(cache.read("a", before)).toBeUndefined();
   });
 
   it("forgets a deleted key, releasing its weight", () => {
@@ -109,48 +138,56 @@ describe("cache lifetimes", () => {
 
 describe("FetchTracker", () => {
   it("reports nothing cached, and no spread, when empty or holding one live read", () => {
-    const tracker = new FetchTracker(5000);
-    expect([tracker.startedAt, tracker.oldestCached, tracker.spreadMs]).toEqual([
-      5000,
-      undefined,
-      0,
-    ]);
-    tracker.record(6000);
+    const tracker = new FetchTracker();
+    expect([tracker.oldestCached, tracker.spreadMs]).toEqual([undefined, 0]);
+    tracker.record(6000, nextMark());
     expect([tracker.oldestCached, tracker.spreadMs]).toEqual([undefined, 0]);
   });
 
-  it("counts as cached only what was fetched before it started", () => {
-    const tracker = new FetchTracker(5000);
-    // Fetched at the very start, or later: fetched for this work, however it was read back.
-    tracker.record(5000);
-    tracker.record(9000);
+  it("starts at the next mark, or at a mark it is given", () => {
+    const before = nextMark();
+    const tracker = new FetchTracker();
+    expect(tracker.started).toBe(before + 1);
+    expect(nextMark()).toBe(before + 2);
+    expect(new FetchTracker(before).started).toBe(before);
+  });
+
+  it("counts as cached only what was stored before it started, whatever the clock says", () => {
+    const early = [nextMark(), nextMark(), nextMark()] as const;
+    const tracker = new FetchTracker();
+    // Fetched after the start: fetched for this work, however it was read back. The second
+    // has an earlier clock time than the first (the clock was set back), which changes nothing.
+    tracker.record(9000, nextMark());
+    tracker.record(5000, nextMark());
     expect([tracker.oldestCached, tracker.spreadMs]).toEqual([undefined, 4000]);
-    // Fetched before the start: these came from a cache, and the oldest is reported.
-    tracker.record(4999);
-    expect(tracker.oldestCached).toBe(4999);
-    tracker.record(2000);
-    tracker.record(3000);
-    expect([tracker.oldestCached, tracker.spreadMs]).toEqual([2000, 7000]);
+    // Stored before the start: these came from a cache, and the oldest fetch time is
+    // reported, even one that the clock puts after the live reads.
+    tracker.record(9500, early[2]);
+    expect([tracker.oldestCached, tracker.spreadMs]).toEqual([9500, 4500]);
+    tracker.record(2000, early[0]);
+    tracker.record(3000, early[1]);
+    expect([tracker.oldestCached, tracker.spreadMs]).toEqual([2000, 7500]);
   });
 
   it("absorbs another tracker's records, judging them by its own start", () => {
-    // One scan of a list, started at 8000, used a page cached at 7000 and one fetched at 8500.
-    const scan = new FetchTracker(8000);
-    scan.record(7000);
-    scan.record(8500);
+    const call = new FetchTracker();
+    const between = nextMark();
+    const later = new FetchTracker();
+    // One read of a list used a page stored at `between` and one fetched after both starts.
+    const scan = new FetchTracker();
+    scan.record(7000, between);
+    scan.record(8500, nextMark());
     expect(scan.oldestCached).toBe(7000);
 
-    // For a tool call that started at 6000, the page from 7000 was fetched during the call.
-    const call = new FetchTracker(6000);
+    // For the call that started before that page was stored, it was fetched during the call.
     call.absorb(scan);
     expect([call.oldestCached, call.spreadMs]).toEqual([undefined, 1500]);
 
-    // For one that started at 7500 it is a cached page, and older than the call's own read.
-    const later = new FetchTracker(7500);
-    later.record(7400);
+    // For the one that started after, it is a cached page, and older than its own cached read.
+    later.record(7400, between);
     later.absorb(scan);
     expect([later.oldestCached, later.spreadMs]).toEqual([7000, 1500]);
-    later.absorb(new FetchTracker(0));
+    later.absorb(new FetchTracker());
     expect([later.oldestCached, later.spreadMs]).toEqual([7000, 1500]);
   });
 });

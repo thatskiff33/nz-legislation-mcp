@@ -109,7 +109,7 @@ export const getLegislation = defineTool({
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, deps, signal) {
-    const tracker = new FetchTracker(deps.now());
+    const tracker = new FetchTracker();
     const selected = await selectVersion(args, deps, signal, tracker);
     const newer = selected.isLatest === null ? null : !selected.isLatest;
     const output = describe(

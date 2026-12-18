@@ -15,19 +15,34 @@
  * and stores nothing once the request settles.
  */
 
-/** A cached value and when it was stored (ms since epoch). */
+let lastMark = 0;
+
+/**
+ * The next mark in this process's order of events: each is larger than every one before it.
+ * "Was this stored before that call started?" is answered by comparing marks, never clock
+ * times, so the answer holds when the system clock is set backwards. The clock is used only
+ * for when an entry expires, for the time and age a result shows, and for comparing the ages
+ * of version-list pages.
+ */
+export function nextMark(): number {
+  lastMark += 1;
+  return lastMark;
+}
+
+/** A cached value, when it was stored (ms since epoch), and its place in the order of events. */
 export interface CachedValue {
   readonly value: unknown;
   readonly storedAt: number;
+  readonly mark: number;
 }
 
 export interface ResponseCache {
   /**
    * The live entry for a key, or undefined if there is none or it has expired. With
-   * `notOlderThan`, an entry stored before that time is not returned either (it stays until it
+   * `storedAfter`, an entry stored before that mark is not returned either (it stays until it
    * is replaced): Infinity therefore returns nothing.
    */
-  read(key: string, notOlderThan?: number): CachedValue | undefined;
+  read(key: string, storedAfter?: number): CachedValue | undefined;
   set(key: string, value: unknown, ttlMs: number): void;
   /** Forgets a key (used when a refresh finds its cached copy no longer holds). */
   delete(key: string): void;
@@ -71,39 +86,40 @@ export function cacheLifetimes(
 }
 
 /**
- * Records when each response used by one piece of work (a tool call, or one scan of a version
- * list) was fetched: the time it arrived for one that came from the network, the time it was
- * stored for one that came from a cache.
+ * Records each response used by one piece of work (a tool call, or one read of a version
+ * list): when it was fetched (the time it arrived for one that came from the network, the time
+ * it was stored for one that came from a cache) and its mark.
  *
- * `startedAt` is when that work began. A response fetched before then came from a cache. One
- * fetched at or after it was fetched for this work, even if a later step read it back from the
- * cache, so it is never counted as cached.
+ * `started` is the mark at which the work began. A response with an earlier mark came from a
+ * cache. One with a later mark was fetched for this work, even if a later step read it back
+ * from the cache, so it is never counted as cached.
  */
 export class FetchTracker {
-  #oldest = Infinity;
-  #newest = -Infinity;
+  readonly #records: { readonly fetchedAt: number; readonly mark: number }[] = [];
 
-  constructor(readonly startedAt: number) {}
+  constructor(readonly started: number = nextMark()) {}
 
-  record(fetchedAt: number): void {
-    this.#oldest = Math.min(this.#oldest, fetchedAt);
-    this.#newest = Math.max(this.#newest, fetchedAt);
+  record(fetchedAt: number, mark: number): void {
+    this.#records.push({ fetchedAt, mark });
   }
 
   /** Adds everything another tracker recorded (judged against this tracker's own start). */
   absorb(other: FetchTracker): void {
-    this.#oldest = Math.min(this.#oldest, other.#oldest);
-    this.#newest = Math.max(this.#newest, other.#newest);
+    this.#records.push(...other.#records);
   }
 
   /** Fetch time of the oldest response that came from a cache, or undefined if none did. */
   get oldestCached(): number | undefined {
-    return this.#oldest < this.startedAt ? this.#oldest : undefined;
+    const oldest = Math.min(
+      ...this.#records.filter(({ mark }) => mark < this.started).map(({ fetchedAt }) => fetchedAt),
+    );
+    return oldest === Infinity ? undefined : oldest;
   }
 
   /** Milliseconds between the oldest and newest fetch times recorded (0 with fewer than two). */
   get spreadMs(): number {
-    return Math.max(0, this.#newest - this.#oldest);
+    const times = this.#records.map(({ fetchedAt }) => fetchedAt);
+    return Math.max(0, Math.max(...times) - Math.min(...times));
   }
 }
 
@@ -128,14 +144,14 @@ export class MemoryCache implements ResponseCache {
     private readonly budget?: CacheBudget,
   ) {}
 
-  read(key: string, notOlderThan?: number): CachedValue | undefined {
+  read(key: string, storedAfter?: number): CachedValue | undefined {
     const entry = this.#entries.get(key);
     if (entry === undefined) return undefined;
     this.#remove(key, entry);
     if (entry.expiresAt <= this.now()) return undefined;
     this.#add(key, entry);
-    if (notOlderThan !== undefined && entry.storedAt < notOlderThan) return undefined;
-    return { value: entry.value, storedAt: entry.storedAt };
+    if (storedAfter !== undefined && entry.mark < storedAfter) return undefined;
+    return { value: entry.value, storedAt: entry.storedAt, mark: entry.mark };
   }
 
   delete(key: string): void {
@@ -156,7 +172,7 @@ export class MemoryCache implements ResponseCache {
     if (previous !== undefined) this.#remove(key, previous);
     if (this.budget !== undefined && weight > this.budget.maxWeight) return;
     const time = this.now();
-    this.#add(key, { value, storedAt: time, expiresAt: time + ttlMs, weight });
+    this.#add(key, { value, storedAt: time, mark: nextMark(), expiresAt: time + ttlMs, weight });
     const maxWeight = this.budget?.maxWeight ?? Infinity;
     // Over a limit: drop expired entries first, so they never push out live ones.
     if (this.#entries.size > this.maxEntries || this.#weight > maxWeight) {

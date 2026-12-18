@@ -1,6 +1,7 @@
 /** get_provision_text: the text of one section, schedule clause or schedule. */
 import { z } from "zod";
-import { cacheLifetimes, FetchTracker, MemoryCache } from "../api/cache.js";
+import { cacheLifetimes, FetchTracker, MemoryCache, nextMark } from "../api/cache.js";
+import { ApiError } from "../api/errors.js";
 import { readLegislation, type ReadResult } from "../text/document.js";
 import { pageBounds } from "../text/slice.js";
 import {
@@ -94,27 +95,36 @@ async function readCached(
     args.include_history === true,
   ]);
   const refresh = args.refresh === true;
-  const cached = deps.textCache?.read(key, refresh ? tracker.startedAt : undefined);
+  const cached = deps.textCache?.read(key, refresh ? tracker.started : undefined);
   if (cached !== undefined) {
-    tracker.record(cached.storedAt);
+    tracker.record(cached.storedAt, cached.mark);
     return cached.value as Rendered;
   }
-  const doc = await readLegislation(deps.xml(versionId, signal), {
-    target: {
-      section: args.section,
-      schedule: args.schedule,
-      part: args.part,
-      subpart: args.subpart,
-    },
-    includeHistory: args.include_history === true,
-  });
+  let doc: ReadResult;
+  try {
+    doc = await readLegislation(deps.xml(versionId, signal), {
+      target: {
+        section: args.section,
+        schedule: args.schedule,
+        part: args.part,
+        subpart: args.subpart,
+      },
+      includeHistory: args.include_history === true,
+    });
+  } catch (error) {
+    // The website says this version's text no longer exists (404): a rendering kept from
+    // before must not outlive that answer. As with an API 404, only a refresh can find one
+    // here: an ordinary read that got this far had no kept rendering.
+    if (error instanceof ApiError && error.kind === "not_found") deps.textCache?.delete(key);
+    throw error;
+  }
   // Keep only what later pages need (not the outline of a successful read).
   // Duplicate matches keep their entry (for the note) but not their text, which can be large.
   const rendered: Rendered =
     doc.found === null
       ? doc
       : { ...doc, outline: [], matches: doc.matches.map((m) => ({ entry: m.entry, text: "" })) };
-  tracker.record(deps.now());
+  tracker.record(deps.now(), nextMark());
   // A provision that was not found is not kept, and nor is a read that failed part-way: it may
   // have missed a later, live provision with the same label.
   if (doc.found !== null && !doc.incomplete) {
@@ -132,6 +142,15 @@ function nonNull<T>(value: T | null): T[] {
   return value === null ? [] : [value];
 }
 const MAX_MAX_CHARS = 50_000;
+
+/**
+ * How a reader can tell that two pages were cut from different renderings (a refresh by
+ * another call, an expired or evicted copy, or no cache, between the pages).
+ *
+ * @internal Exported for tests.
+ */
+export const SAME_TOTAL_HINT =
+  "total_chars is the same on every page of one reading: if it changes between pages, the text has changed, so start again from offset 0.";
 
 const InputSchema = z
   .strictObject({
@@ -189,9 +208,14 @@ const OutputSchema = z.object({
     })
     .nullable()
     .describe(
-      "Arguments for the next page: pass exactly these (version_id in place of work_id and as_at), so every page comes from the same version and the same provision. Null at the end.",
+      `Arguments for the next page: pass exactly these (version_id in place of work_id and as_at), so every page comes from the same version and the same provision. Null at the end. ${SAME_TOTAL_HINT}`,
     ),
-  total_chars: z.number().int(),
+  total_chars: z
+    .number()
+    .int()
+    .describe(
+      "Length of the whole provision text, in characters. The same on every page of one reading.",
+    ),
   notes: z.array(z.string()),
 });
 
@@ -202,13 +226,14 @@ export const getProvisionText = defineTool({
     "Get the text of one section, a clause in a schedule, or a whole schedule, from the official XML.",
     "Choose the version with work_id (+ as_at, default today in New Zealand) or version_id. Labels come from get_table_of_contents.",
     "Long text is paged: continue with the continue_with arguments from the previous page, so all pages come from one version and provision (or raise max_chars for very long provisions such as definitions sections).",
+    SAME_TOTAL_HINT,
     "Repealed provisions are marked [Repealed]; quoted words appear in quotation marks.",
   ].join(" "),
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, deps, signal) {
-    const tracker = new FetchTracker(deps.now());
+    const tracker = new FetchTracker();
     const selected = await selectVersion(args, deps, signal, tracker);
     const { record } = selected;
     const doc = await readCached(deps, record.version_id, args, signal, tracker);

@@ -138,7 +138,7 @@ export const compareVersions = defineTool({
   async run(args, deps, signal) {
     // One tracker for both sides: the note gives the oldest cached part of the whole result,
     // and what one side fetches during this call is not a cached part when the other reads it.
-    const tracker = new FetchTracker(deps.now());
+    const tracker = new FetchTracker();
     const { refresh } = args;
     const from = await selectVersion(
       args.from_version_id === undefined

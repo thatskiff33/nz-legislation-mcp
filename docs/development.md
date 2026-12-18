@@ -32,7 +32,7 @@
 
 The package entry (`src/index.ts`) exports `createServer`, which takes the dependencies the tools use (`ToolDeps` in `src/tools/shared.ts`). `src/main.ts` (`buildDeps`) shows how the command builds them.
 
-- `now` is required: a function returning the current time in milliseconds since the epoch, normally `Date.now`. A tool call uses it for the time the call started and for the age of a cached result, so it must be the clock the caches use (in this repository, `createResponseCache` and `createTextCache` take the same function).
+- `now` is required: a function returning the current time in milliseconds since the epoch. The tools use it for the time a provision was rendered and for the age of a cached result, so it must be the clock that the client and both caches use. `buildDeps` passes `Date.now`, and builds the client and the caches without a clock, so each uses its default, which is also `Date.now`. To use another clock, give the same function to all four: `ToolDeps.now`, the client's `now` option, and the `now` argument of `createResponseCache` and `createTextCache`.
 - `cacheLifetimes` is optional. Pass the lifetimes the caches use so that the server instructions state them; leave it out when there is no cache.
 - `list_versions` results have a `notes` field (an array of strings, empty when there is nothing to say), like the other tools.
 

@@ -1,13 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { cacheLifetimes } from "../../src/api/cache.js";
+import { xmlErrors } from "../../src/api/errors.js";
 import { compareVersions } from "../../src/tools/compare-versions.js";
+import { getLegislation } from "../../src/tools/get-legislation.js";
 import {
   createTextCache,
   getProvisionText,
+  SAME_TOTAL_HINT,
   TEXT_CACHE_MAX_CHARS,
 } from "../../src/tools/get-provision-text.js";
 import { getTableOfContents } from "../../src/tools/get-table-of-contents.js";
-import { ToolInputError } from "../../src/tools/shared.js";
+import { ToolInputError, type ToolDeps } from "../../src/tools/shared.js";
 import { json } from "../api/fake-fetch.js";
 import { bigAct, loadXml } from "../text/xml.js";
 import { cachedDeps, deps, signal, testClock, versionsPage } from "./harness.js";
@@ -1075,7 +1078,7 @@ describe("cached text says when it was fetched, and refresh replaces it", () => 
     expect(downloads()).toBe(3);
   });
 
-  it("a refresh uses nothing fetched before the call started, to the millisecond", async () => {
+  it("a refresh uses nothing stored before the call started, even in the same millisecond", async () => {
     const clock = testClock(T0);
     const {
       deps: d,
@@ -1083,14 +1086,146 @@ describe("cached text says when it was fetched, and refresh replaces it", () => 
       downloads,
     } = cachedDeps([versionRecord(V2014), versionRecord(V2014)], clock.now, { [V2014]: WAITANGI });
     await getProvisionText.run(section("2"), d, signal);
-    // Copies stored in the same millisecond as the call started are not older than it.
-    await getProvisionText.run(section("2", { refresh: true }), d, signal);
-    expect([fake.calls.length, downloads()]).toEqual([1, 1]);
-    // A millisecond later they are, and both are read again.
-    clock.at(T0 + 1);
+    // The clock has not moved, but the copies were stored before this call started.
     const refreshed = await getProvisionText.run(section("2", { refresh: true }), d, signal);
     expect(refreshed.notes.join(" ")).not.toContain("cache");
     expect([fake.calls.length, downloads()]).toEqual([2, 2]);
+  });
+
+  describe("when the system clock is set backwards", () => {
+    const MINUTE = 60_000;
+    const stale = WAITANGI.replace("This Act shall bind the Crown.", "This Act binds the Crown.");
+    /** A record and section 2 are fetched at 4:10 pm; then the clock is put back to 4:09 pm. */
+    async function setBack() {
+      const clock = testClock(T0);
+      const documents = { [V2014]: stale };
+      const made = cachedDeps([versionRecord(V2014), versionRecord(V2014)], clock.now, documents);
+      await getProvisionText.run(section("2"), made.deps, signal);
+      // PCO corrects the version; the clock is corrected back two minutes; a minute passes.
+      documents[V2014] = WAITANGI;
+      clock.at(T0 - 2 * MINUTE + MINUTE);
+      return made;
+    }
+
+    it("a refresh still asks PCO again for what was stored before the call", async () => {
+      const { deps: d, fake, downloads } = await setBack();
+      const out = await getProvisionText.run(section("2", { refresh: true }), d, signal);
+      expect(out.text).toContain("This Act shall bind the Crown.");
+      expect(out.notes.join(" ")).not.toContain("cache");
+      expect([fake.calls.length, downloads()]).toEqual([2, 2]);
+    });
+
+    it("a get_legislation refresh does too", async () => {
+      const { deps: d, fake } = await setBack();
+      const out = await getLegislation.run({ version_id: V2014, refresh: true }, d, signal);
+      expect(out.version_id).toBe(V2014);
+      expect(out.notes.join(" ")).not.toContain("cache");
+      expect(fake.calls).toHaveLength(2);
+      // Without refresh the copy just fetched is used, and the note says it is a kept copy.
+      const plain = await getLegislation.run({ version_id: V2014 }, d, signal);
+      expect(plain.notes.join(" ")).toContain("came from this server's cache");
+      expect(fake.calls).toHaveLength(2);
+    });
+
+    it("an ordinary call still says that its copies came from the cache", async () => {
+      const { deps: d, fake, downloads } = await setBack();
+      const out = await getProvisionText.run(section("2"), d, signal);
+      expect(out.text).toContain("This Act binds the Crown.");
+      // The time shown is the clock's reading when the copy was stored; the age cannot be
+      // negative, so it reads as under a minute.
+      expect(out.notes.at(-1)).toBe(
+        cacheNote("18 December 2026 at 4:10 pm", "less than a minute ago"),
+      );
+      expect([fake.calls.length, downloads()]).toEqual([1, 1]);
+    });
+
+    it("a step back during a call does not make what the call fetched look cached", async () => {
+      const clock = testClock(T0);
+      const { deps, fake, downloads } = cachedDeps([versionRecord(V2014)], clock.now, {
+        [V2014]: WAITANGI,
+      });
+      // The record is fetched at 4:10 pm; the clock goes back before the text is rendered.
+      const d: ToolDeps = {
+        ...deps,
+        xml: (...args) => {
+          clock.at(T0 - 2 * MINUTE);
+          return deps.xml(...args);
+        },
+      };
+      const out = await getProvisionText.run(section("2"), d, signal);
+      expect(out.notes.join(" ")).not.toContain("cache");
+      expect([fake.calls.length, downloads()]).toEqual([1, 1]);
+    });
+  });
+
+  it("a refresh reuses a rendering that another call stored after the refresh started", async () => {
+    const clock = testClock(T0);
+    const {
+      deps: d,
+      fake,
+      downloads,
+    } = cachedDeps([json(versionsPage(WORK, ["2014-01-01"]))], clock.now, { [V2014]: WAITANGI });
+    // The refresh asks for the version record. Before the API answers, another call (which
+    // finds the version through the version list) renders and stores the same section.
+    vi.mocked(fake.fn).mockImplementationOnce(async () => {
+      await getProvisionText.run({ work_id: WORK, section: "2" }, d, signal);
+      return versionRecord(V2014)();
+    });
+    const refreshed = await getProvisionText.run(section("2", { refresh: true }), d, signal);
+    expect(refreshed.text).toContain("This Act shall bind the Crown.");
+    // That rendering is newer than the refresh call, so it is used, and is not a cached part.
+    expect(refreshed.notes.join(" ")).not.toContain("cache");
+    expect(downloads()).toBe(1);
+  });
+
+  it.each([
+    ["is not found (404)", xmlErrors.notFound(V2014, "https://example.test/"), 3],
+    ["is unavailable (503)", xmlErrors.unavailable(503), 2],
+  ])(
+    "a refresh whose XML download %s: the kept rendering is dropped only for a 404",
+    async (_name, failure, downloadsAfter) => {
+      const clock = testClock(T0);
+      const { deps: d, downloads } = cachedDeps(
+        Array.from({ length: 2 }, () => versionRecord(V2014)),
+        clock.now,
+        {
+          [V2014]: WAITANGI,
+        },
+      );
+      await getProvisionText.run(section("2"), d, signal);
+      expect(downloads()).toBe(1);
+      const failing: ToolDeps = {
+        ...d,
+        xml: (...args) => {
+          void d.xml(...args); // counted as a download
+          return { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(failure) }) };
+        },
+      };
+      await expect(
+        getProvisionText.run(section("2", { refresh: true }), failing, signal),
+      ).rejects.toBe(failure);
+      expect(downloads()).toBe(2);
+      // After a 404 the next ordinary call reads the XML again; after another failure it is
+      // served the kept rendering.
+      const after = await getProvisionText.run(section("2"), d, signal);
+      expect(after.text).toContain("This Act shall bind the Crown.");
+      expect(downloads()).toBe(downloadsAfter);
+    },
+  );
+
+  it("tells the reader how to notice that two pages came from different readings", () => {
+    expect(SAME_TOTAL_HINT).toBe(
+      "total_chars is the same on every page of one reading: if it changes between pages, the text has changed, so start again from offset 0.",
+    );
+    expect(getProvisionText.description).toContain(
+      `(or raise max_chars for very long provisions such as definitions sections). ${SAME_TOTAL_HINT}`,
+    );
+    expect(getProvisionText.outputSchema.shape.continue_with.description).toContain(
+      `Null at the end. ${SAME_TOTAL_HINT}`,
+    );
+    expect(getProvisionText.outputSchema.shape.total_chars.description).toBe(
+      "Length of the whole provision text, in characters. The same on every page of one reading.",
+    );
   });
 
   it("says a refreshed later page comes from a fresh copy, which may not match the earlier page", async () => {
@@ -1150,20 +1285,25 @@ describe("cached text says when it was fetched, and refresh replaces it", () => 
       expect([fake.calls.length, downloads()]).toEqual([1, 2]);
     });
 
-    it("the same when the clock moves between the two sides", async () => {
-      // The clock moves on before the "to" side starts, so its list read begins after the page
-      // was stored. The page was still fetched during this call.
+    it.each([
+      ["forwards", 1000, false],
+      ["forwards, with refresh", 1000, true],
+      ["backwards", -120_000, false],
+      ["backwards, with refresh", -120_000, true],
+    ])("the same when the clock moves %s between the two sides", async (_name, step, refresh) => {
+      // The clock moves before the "to" side starts. Whatever it then says, the page the
+      // "from" side fetched was fetched during this call: it is used, and is not cached.
       let time = T0;
       const { deps, fake } = cachedDeps([page()], () => time, documents);
       const d = {
         ...deps,
         today: () => {
-          time += 1000;
+          time += step;
           return "2026-11-02";
         },
       };
       const out = await compareVersions.run(
-        { work_id: WORK, section: "2", from_as_at: "2008-01-01" },
+        { work_id: WORK, section: "2", from_as_at: "2008-01-01", refresh },
         d,
         signal,
       );

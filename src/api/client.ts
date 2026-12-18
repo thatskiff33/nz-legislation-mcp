@@ -32,6 +32,7 @@ import { USER_AGENT } from "../version.js";
 import {
   cacheLifetimes,
   Coalescer,
+  nextMark,
   type CacheLifetimes,
   type FetchTracker,
   type ResponseCache,
@@ -57,12 +58,12 @@ export interface CallOptions {
   /** Aborts this caller's wait (e.g. MCP request cancellation). */
   readonly signal?: AbortSignal | undefined;
   /**
-   * Use a cached copy only if it was stored at or after this time (ms since epoch); otherwise
-   * ask the API, and the new result replaces the cached one. A tool call that was asked to
-   * refresh passes the time it started, so nothing is fetched twice within the call. Infinity
-   * always asks the API.
+   * Use a cached copy only if it was stored after this mark (see nextMark); otherwise ask the
+   * API, and the new result replaces the cached one. A tool call that was asked to refresh
+   * passes the mark at which it started, so nothing is fetched twice within the call.
+   * Infinity always asks the API.
    */
-  readonly notOlderThan?: number | undefined;
+  readonly storedAfter?: number | undefined;
   /** Records when the response used was fetched: now, or when a cached copy was stored. */
   readonly tracker?: FetchTracker | undefined;
 }
@@ -208,16 +209,16 @@ export class LegislationClient {
     query: URLSearchParams,
     schema: z.ZodType<T>,
     what: string,
-    { signal, notOlderThan, tracker }: CallOptions,
+    { signal, storedAfter, tracker }: CallOptions,
     notFoundHint = "",
   ): Promise<T> {
     if (signal?.aborted === true) throw apiErrors.cancelled();
     const url = buildApiUrl(path, query);
     const key = url.toString();
 
-    const cached = this.#cache?.read(key, notOlderThan);
+    const cached = this.#cache?.read(key, storedAfter);
     if (cached !== undefined) {
-      tracker?.record(cached.storedAt);
+      tracker?.record(cached.storedAt, cached.mark);
       return cached.value as T;
     }
 
@@ -229,15 +230,15 @@ export class LegislationClient {
         value = deepFreeze(await this.#fetchWithRetry(url, schema, what, notFoundHint));
       } catch (error) {
         // The API says this no longer exists: a copy kept from before must not outlive that
-        // answer (only a read with notOlderThan can find one here; an ordinary read had none).
+        // answer (only a read with storedAfter can find one here; an ordinary read had none).
         if (error instanceof ApiError && error.kind === "not_found") this.#cache?.delete(key);
         throw error;
       }
       this.#cache?.set(key, value, this.#cacheTtlMs);
-      return { value, fetchedAt: this.#now() };
+      return { value, fetchedAt: this.#now(), mark: nextMark() };
     });
-    const { value, fetchedAt } = await raceAbort(shared, signal);
-    tracker?.record(fetchedAt);
+    const { value, fetchedAt, mark } = await raceAbort(shared, signal);
+    tracker?.record(fetchedAt, mark);
     return value;
   }
 

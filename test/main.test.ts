@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fakeFetch, json, status } from "./api/fake-fetch.js";
 import { DUMMY_KEY } from "./dummy-key.js";
 import { describe, expect, it, vi } from "vitest";
+import { FetchTracker } from "../src/api/cache.js";
 import { buildDeps, defaultIo, main, runCli, type MainIo } from "../src/main.js";
 
 const KEY = DUMMY_KEY;
@@ -90,10 +91,13 @@ describe("main", () => {
       expect(deps.now()).toBe(START + 5);
       vi.setSystemTime(START);
 
-      // The response cache is on that clock, and keeps a response for the configured time.
+      // The response cache is on that clock: it records the time a response was stored, and
+      // keeps it for the configured time.
       await deps.client.getVersion(id);
       vi.setSystemTime(START + HOUR / 2 - 1);
-      await deps.client.getVersion(id);
+      const tracker = new FetchTracker();
+      await deps.client.getVersion(id, { tracker });
+      expect(tracker.oldestCached).toBe(START);
       expect(fake.calls).toHaveLength(1);
       vi.setSystemTime(START + HOUR / 2);
       await deps.client.getVersion(id);
@@ -103,9 +107,9 @@ describe("main", () => {
       const stored = START + HOUR / 2;
       const rendering = { title: "T", matches: [], text: "text" };
       deps.textCache?.set("key", rendering, deps.cacheLifetimes?.textMs ?? 0);
-      expect(deps.textCache?.read("key")).toEqual({ value: rendering, storedAt: stored });
+      expect(deps.textCache?.read("key")).toMatchObject({ value: rendering, storedAt: stored });
       vi.setSystemTime(stored + 48 * HOUR - 1);
-      expect(deps.textCache?.read("key")).toEqual({ value: rendering, storedAt: stored });
+      expect(deps.textCache?.read("key")).toMatchObject({ value: rendering, storedAt: stored });
       vi.setSystemTime(stored + 48 * HOUR);
       expect(deps.textCache?.read("key")).toBeUndefined();
     } finally {

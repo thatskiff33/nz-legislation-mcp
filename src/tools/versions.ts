@@ -12,9 +12,9 @@ import { suffixOf, ToolInputError, versionDate } from "./shared.js";
 /** Bound on version-history pages scanned for as_at (100 versions per page). */
 const MAX_HISTORY_PAGES = 20;
 /**
- * When a scan uses a page from the cache, all the pages it uses must have been fetched within
- * this long of each other. Further apart, the cached page is from an earlier time than the
- * rest, so together they may not describe one list.
+ * When a scan uses a page that was cached before the tool call started, all the pages it uses
+ * must have been fetched within this long of each other. Further apart, the cached page is from
+ * an earlier time than the rest, so together they may not describe one list.
  */
 const MAX_PAGE_SKEW_MS = 60_000;
 
@@ -102,7 +102,7 @@ interface Scan {
    * that used a cached page) they were fetched more than MAX_PAGE_SKEW_MS apart.
    */
   readonly consistent: boolean;
-  /** When each page used was fetched; a page fetched before the scan started was cached. */
+  /** When each page used was fetched; a page fetched before the tool call started was cached. */
   readonly pages: FetchTracker;
 }
 
@@ -116,24 +116,27 @@ interface Scan {
  *
  *  - The pages' `total`s. A changed total shows a change between two pages.
  *  - The pages' fetch times, on a first read that used at least one cached page (one fetched
- *    before the scan started). If the pages used were fetched more than MAX_PAGE_SKEW_MS apart,
- *    the cached page is from an earlier time than the rest, so they are not trusted to be one
- *    list, whatever their totals say. A scan whose pages were all fetched live is not judged by
- *    how long it took: a slow read is not a changed list.
+ *    before the tool call started). If the pages used were fetched more than MAX_PAGE_SKEW_MS
+ *    apart, the cached page is from an earlier time than the rest, so they are not trusted to
+ *    be one list, whatever their totals say. A scan whose pages were all fetched during the
+ *    tool call (by this scan, or by an earlier step such as the other side of a comparison) is
+ *    not judged by how long that took: a slow read is not a changed list.
  *
  * A first read stops at the first failed check, and the caller reads again (`final`): see
- * selectVersion. A final read is judged by its totals only; it carries on regardless and
- * reports a mismatch. What is left undetected: a change that leaves the total the same (one
+ * selectVersion. A final read uses no page from before the tool call, so only its totals can
+ * fail; it carries on regardless and reports a mismatch. What is left undetected: a change that leaves the total the same (one
  * version added and another deleted) between two pages fetched live, or between a cached page
  * and a live one fetched within MAX_PAGE_SKEW_MS of each other.
  */
 async function scanHistory(
   workId: string,
   asAt: string,
-  { client, logger, now }: { client: LegislationClient; logger: Logger; now: () => number },
+  { client, logger }: { client: LegislationClient; logger: Logger },
   signal: AbortSignal,
-  /** Use a cached page only if it was stored at or after this time (undefined: any age). */
-  notOlderThan: number | undefined,
+  /** Use a cached page only if it was stored after this mark (undefined: any cached page). */
+  storedAfter: number | undefined,
+  /** The mark at which the tool call started: a page stored before it counts as cached. */
+  callStarted: number,
   final: boolean,
 ): Promise<Scan> {
   let newestDate: string | undefined;
@@ -146,15 +149,14 @@ async function scanHistory(
   let leftDate = false;
   let total: number | undefined;
   let consistent = true;
-  const pages = new FetchTracker(now());
+  const pages = new FetchTracker(callStarted);
   for (let page = 1; page <= MAX_HISTORY_PAGES; page += 1) {
     const response = await client.listVersions(
       { work_id: workId, sort: "desc", page, per_page: MAX_PER_PAGE },
-      { signal, notOlderThan, tracker: pages },
+      { signal, storedAfter, tracker: pages },
     );
     total ??= response.total;
-    const agesDiffer =
-      !final && pages.oldestCached !== undefined && pages.spreadMs > MAX_PAGE_SKEW_MS;
+    const agesDiffer = pages.oldestCached !== undefined && pages.spreadMs > MAX_PAGE_SKEW_MS;
     if (response.total !== total || agesDiffer) {
       consistent = false;
       if (!final) break;
@@ -206,22 +208,22 @@ async function scanHistory(
 
 /**
  * Picks a version per the selector. Notes explain any defaults or ambiguity. `tracker` belongs
- * to the tool call: it records when each response used was fetched, and its start time is the
- * call's. With `args.refresh`, nothing fetched before the call started is used, so every read
+ * to the tool call: it records when each response used was fetched, and its start is the
+ * call's. With `args.refresh`, nothing stored before the call started is used, so every read
  * asks the API unless an earlier step of the same call already did.
  */
 export async function selectVersion(
   args: SelectorArgs,
-  deps: { client: LegislationClient; logger: Logger; today: () => string; now: () => number },
+  deps: { client: LegislationClient; logger: Logger; today: () => string },
   signal: AbortSignal,
-  tracker: FetchTracker = new FetchTracker(deps.now()),
+  tracker: FetchTracker,
 ): Promise<Selected> {
   const notes: string[] = [];
-  const notOlderThan = args.refresh === true ? tracker.startedAt : undefined;
+  const storedAfter = args.refresh === true ? tracker.started : undefined;
   if (args.version_id !== undefined) {
     const record = await deps.client.getVersion(args.version_id, {
       signal,
-      notOlderThan,
+      storedAfter,
       tracker,
     });
     return { record, asAt: null, isLatest: null, notes };
@@ -237,14 +239,15 @@ export async function selectVersion(
   // If several versions share the chosen date, we do not assume which is later: one is picked by
   // a fixed tie-break (preferredSuffix) and a note names them all. "Latest" uses the same
   // tie-break on the newest date, so API ordering cannot change either.
-  let scan = await scanHistory(workId, asAt, deps, signal, notOlderThan, false);
+  let scan = await scanHistory(workId, asAt, deps, signal, storedAfter, tracker.started, false);
   if (!scan.consistent) {
-    // Read again, from the API, every page the first read took from the cache. The pages it
-    // fetched itself are reused (they are as new as anything a second request would bring),
-    // unless it fetched them all: then they disagreed among themselves, and all are read again.
+    // Read again, from the API, every page that was cached before this tool call started. The
+    // pages fetched during the call are reused (they are as new as anything a second request
+    // would bring), unless every page used was: then they disagreed among themselves, and all
+    // are read again.
     const usedCache = scan.pages.oldestCached !== undefined;
-    const reread = usedCache ? scan.pages.startedAt : Infinity;
-    scan = await scanHistory(workId, asAt, deps, signal, reread, true);
+    const reread = usedCache ? tracker.started : Infinity;
+    scan = await scanHistory(workId, asAt, deps, signal, reread, tracker.started, true);
   }
   // Only the scan that is used counts towards the age of the result.
   tracker.absorb(scan.pages);

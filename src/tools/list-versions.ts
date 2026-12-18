@@ -46,9 +46,9 @@ export const listVersions = defineTool({
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, { client, now }, signal) {
-    const tracker = new FetchTracker(now());
-    const notOlderThan = args.refresh === true ? tracker.startedAt : undefined;
-    const response = await client.listVersions(args, { signal, notOlderThan, tracker });
+    const tracker = new FetchTracker();
+    const storedAfter = args.refresh === true ? tracker.started : undefined;
+    const response = await client.listVersions(args, { signal, storedAfter, tracker });
     // per_page is not required in the API response: fall back to the size asked for.
     const perPage = response.per_page ?? args.per_page ?? API_LIMITS.defaultPerPage;
     return {

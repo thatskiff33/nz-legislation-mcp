@@ -27,8 +27,8 @@ export interface ToolDeps {
   /** Today's date in New Zealand (YYYY-MM-DD); injectable for tests. */
   readonly today: () => string;
   /**
-   * The current time (ms since epoch): when a tool call started, and the age of cached
-   * results. It must be the clock the caches use. Injectable for tests.
+   * The current time (ms since epoch): when a rendering was made, and the age of cached
+   * results. It must be the clock the client and the caches use. Injectable for tests.
    */
   readonly now: () => number;
   /** Cache of rendered provision text (absent when LEGISLATION_NZ_CACHE=off). */
@@ -294,6 +294,18 @@ const MONTHS = [
 ] as const;
 
 /**
+ * The label for New Zealand's UTC offset as Intl gives it ("GMT+13:00"): NZDT for +13:00 and
+ * NZST for +12:00. Any other form is not guessed at: it gets the plain "NZ time".
+ *
+ * @internal Exported for tests.
+ */
+export function zoneLabel(offset: string | undefined): string {
+  if (offset?.endsWith("+13:00") === true) return "NZDT";
+  if (offset?.endsWith("+12:00") === true) return "NZST";
+  return "NZ time";
+}
+
+/**
  * A moment as a date and time of day in New Zealand, e.g. "18 December 2026 at 4:10 pm NZDT".
  * The zone (NZDT in daylight saving, otherwise NZST) is worked out from the UTC offset, which
  * comes from time-zone data, not from locale data. It tells apart the two instants of the hour
@@ -313,8 +325,7 @@ export function dateTimeInNewZealand(moment: Date): string {
   });
   const hour = Number(map["hour"]);
   const month = String(MONTHS[Number(map["month"]) - 1]);
-  const zone = map["timeZoneName"] === "GMT+13:00" ? "NZDT" : "NZST";
-  const time = `${String(hour % 12 === 0 ? 12 : hour % 12)}:${String(map["minute"])} ${hour < 12 ? "am" : "pm"} ${zone}`;
+  const time = `${String(hour % 12 === 0 ? 12 : hour % 12)}:${String(map["minute"])} ${hour < 12 ? "am" : "pm"} ${zoneLabel(map["timeZoneName"])}`;
   return `${String(Number(map["day"]))} ${month} ${String(map["year"])} at ${time}`;
 }
 

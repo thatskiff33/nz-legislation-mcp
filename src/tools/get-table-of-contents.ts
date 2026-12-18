@@ -122,7 +122,7 @@ export const getTableOfContents = defineTool({
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, deps, signal) {
-    const tracker = new FetchTracker(deps.now());
+    const tracker = new FetchTracker();
     const selected = await selectVersion(args, deps, signal, tracker);
     const { record } = selected;
     // The XML is downloaded on every call (it is not cached), so it is always a live read.
