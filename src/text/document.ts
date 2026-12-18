@@ -44,8 +44,8 @@ export interface OutlineEntry {
   readonly within: readonly Enclosing[];
 }
 
-/** What to render. A section is matched in the body unless `schedule` is given. */
-interface Target {
+/** What to render, by label. A section is matched in the body unless `schedule` is given. */
+interface LabelTarget {
   /** Section label (e.g. "CA 1", "13"); omit (with `schedule`) to render a whole schedule. */
   readonly section?: string | undefined;
   /** Schedule label (e.g. "1"); "" matches an unnumbered schedule. */
@@ -56,6 +56,18 @@ interface Target {
   readonly subpart?: string | undefined;
 }
 
+/**
+ * What to render, by the element's `id` (a DLM or LMS ID). It selects one whole provision,
+ * schedule, part or subpart: the element whose `id` is exactly this. Subsections and paragraphs
+ * carried no ID in the Acts checked, and a cross-heading has no text of its own, so neither can
+ * be selected.
+ */
+interface IdTarget {
+  readonly id: string;
+}
+
+export type Target = LabelTarget | IdTarget;
+
 export interface ReadOptions {
   readonly target?: Target | undefined;
   /** Keep reading to the end to build the full outline. */
@@ -64,8 +76,13 @@ export interface ReadOptions {
   readonly includeHistory?: boolean;
 }
 
+/** An outline entry that can be rendered: anything but a cross-heading. */
+export type MatchedEntry = OutlineEntry & {
+  readonly kind: Exclude<OutlineKind, "crosshead">;
+};
+
 export interface Match {
-  readonly entry: OutlineEntry;
+  readonly entry: MatchedEntry;
   readonly text: string;
 }
 
@@ -75,7 +92,7 @@ export interface ReadResult {
   /** Every match found, in document order (more than one means the label is duplicated). */
   readonly matches: readonly Match[];
   /** The preferred match: the first that is not repealed, else the first. Null if none. */
-  readonly found: OutlineEntry | null;
+  readonly found: MatchedEntry | null;
   readonly text: string | null;
   /** True if the XML stopped being readable part-way; what was matched before then is kept. */
   readonly incomplete: boolean;
@@ -231,6 +248,15 @@ const MAX_RENDERED_CHARS = 2_000_000;
 /** Upper bound on matches collected for a duplicated label. */
 const MAX_MATCHES = 25;
 
+/**
+ * "Part " or "Subpart " before a bare part or subpart label ("2", "CB"); nothing if the label is
+ * empty or already carries the word.
+ */
+function partWord(kind: "part" | "subpart", label: string): string {
+  if (label === "" || /^(?:sub)?part\b/iu.test(label)) return "";
+  return kind === "part" ? "Part " : "Subpart ";
+}
+
 /** Accumulates rendered text as indented lines. */
 class TextWriter {
   readonly #lines: string[] = [];
@@ -336,9 +362,12 @@ class TextWriter {
 }
 
 interface Capture {
-  readonly entry: OutlineEntry;
+  readonly entry: MatchedEntry;
   readonly depth: number;
+  /** True once the element is known to be the target: by its label, or from the start by its ID. */
   confirmed: boolean;
+  /** True once the element's own label has been read (a second label is not a header). */
+  labelSeen: boolean;
   readonly writer: TextWriter;
   /** Whether "[Repealed]" still needs writing for the captured element itself. */
   repealedPending: boolean;
@@ -367,10 +396,13 @@ export async function readLegislation(
   const schedules: string[] = [];
 
   const target = options.target;
-  const wantSection = target?.section === undefined ? undefined : normaliseLabel(target.section);
-  const wantSchedule = target?.schedule === undefined ? undefined : normaliseLabel(target.schedule);
-  const scoped = target?.part !== undefined || target?.subpart !== undefined;
-  const hasTarget = wantSection !== undefined || wantSchedule !== undefined;
+  const wantId = target !== undefined && "id" in target ? target.id : undefined;
+  const byLabel = target === undefined || "id" in target ? undefined : target;
+  const wantSection = byLabel?.section === undefined ? undefined : normaliseLabel(byLabel.section);
+  const wantSchedule =
+    byLabel?.schedule === undefined ? undefined : normaliseLabel(byLabel.schedule);
+  const scoped = byLabel?.part !== undefined || byLabel?.subpart !== undefined;
+  const hasLabelTarget = wantSection !== undefined || wantSchedule !== undefined;
   const includeHistory = options.includeHistory === true;
 
   let title = "";
@@ -409,8 +441,14 @@ export async function readLegislation(
     return withinSnapshot;
   };
 
+  /** Whether a capture should start at this element: its ID is wanted, or its label may be. */
+  const mayMatch = (entry: OutlineEntry): entry is MatchedEntry =>
+    wantId === undefined
+      ? hasLabelTarget && (entry.kind === "section" || entry.kind === "schedule")
+      : entry.id === wantId && entry.kind !== "crosshead";
+
   const matches = (entry: OutlineEntry): boolean => {
-    if (scoped && !isWithin(entry.within, target.part, target.subpart)) return false;
+    if (scoped && !isWithin(entry.within, byLabel.part, byLabel.subpart)) return false;
     if (wantSection !== undefined) {
       if (entry.kind !== "section" || normaliseLabel(entry.label) !== wantSection) return false;
       return wantSchedule === undefined
@@ -481,19 +519,19 @@ export async function readLegislation(
       collect = { entry: parentEntry, field: name, depth };
     }
 
-    // Start a tentative capture at each section/schedule; confirmed once its label is known.
-    if (hasTarget && capture === null && !state.stop && entry !== null) {
-      if (entry.kind === "section" || entry.kind === "schedule") {
-        capture = {
-          entry,
-          depth,
-          confirmed: false,
-          writer: new TextWriter(),
-          repealedPending: repealed,
-        };
-        indent = 0;
-        resetEmpowering();
-      }
+    // By label: start a tentative capture at each section/schedule; confirmed once its label is
+    // known. By ID: the element is known to be the target as soon as it opens.
+    if (capture === null && !state.stop && entry !== null && mayMatch(entry)) {
+      capture = {
+        entry,
+        depth,
+        confirmed: wantId !== undefined,
+        labelSeen: false,
+        writer: new TextWriter(),
+        repealedPending: repealed,
+      };
+      indent = 0;
+      resetEmpowering();
     }
 
     let closer = "";
@@ -589,11 +627,16 @@ export async function readLegislation(
       const w = capture.writer;
       if (depth === headerDepth) {
         headerDepth = -1;
-        if (name === "label" && !capture.confirmed) {
-          if (matches(capture.entry)) {
+        if (name === "label" && !capture.labelSeen) {
+          capture.labelSeen = true;
+          if (capture.confirmed || matches(capture.entry)) {
             capture.confirmed = true;
             w.newline(0);
-            if (capture.entry.label !== "") w.write(`${capture.entry.label} `);
+            // A part or subpart (only ever captured by ID) is headed "Part 2", as it is in a
+            // schedule's text.
+            const { kind, label } = capture.entry;
+            const word = kind === "part" || kind === "subpart" ? partWord(kind, label) : "";
+            if (label !== "") w.write(`${word}${label} `);
           } else {
             capture = null;
           }
@@ -614,12 +657,9 @@ export async function readLegislation(
         } else if (PLAIN_LABEL_PARENTS.has(inlineLabel.parent)) {
           w.label(`${label === "" ? "" : `${label} `}${suffix}`);
         } else {
-          const isPart = inlineLabel.parent === "part" || inlineLabel.parent === "subpart";
-          const partWord =
-            isPart && label !== "" && !/^(?:sub)?part\b/iu.test(label)
-              ? `${inlineLabel.parent === "part" ? "Part" : "Subpart"} `
-              : "";
-          w.write(`${label === "" ? "" : `${partWord}${label} `}${suffix}`);
+          const { parent } = inlineLabel;
+          const word = parent === "part" || parent === "subpart" ? partWord(parent, label) : "";
+          w.write(`${label === "" ? "" : `${word}${label} `}${suffix}`);
         }
         inlineLabel = null;
       }
@@ -642,8 +682,9 @@ export async function readLegislation(
         if (depth === quoteDepth) quoteDepth = -1;
       }
       if (capture !== null && depth === capture.depth) {
-        // Only an element whose label was checked can match (an element with no <label> never
-        // confirms, so it can never be returned for an arbitrary target).
+        // By label, only an element whose label was checked can match (an element with no <label>
+        // never confirms, so it can never be returned for an arbitrary target). By ID, the
+        // element was confirmed when it opened.
         if (capture.confirmed) {
           if (capture.repealedPending) {
             w.newline(0);
@@ -651,7 +692,12 @@ export async function readLegislation(
           }
           state.matches.push({ entry: capture.entry, text: w.finish() });
           // Clauses can repeat across parts of one schedule: read to the end of that schedule.
-          if (capture.entry.kind === "section" && capture.entry.schedule !== null) {
+          // Not when chosen by ID: one element has it, so there is nothing more to look for.
+          if (
+            wantId === undefined &&
+            capture.entry.kind === "section" &&
+            capture.entry.schedule !== null
+          ) {
             state.scheduleScope = schedules.length;
           }
         }
@@ -670,16 +716,15 @@ export async function readLegislation(
         schedules.pop();
       }
     }
-    // Stop once a live match is found (and any schedule being scanned for duplicate clause
-    // numbers has ended), or enough matches are collected.
+    // By label: stop once a live match is found (and any schedule being scanned for duplicate
+    // clause numbers has ended), or enough matches are collected. By ID: stop at the match.
     const live = state.matches.some((m) => !m.entry.repealed);
     const wholeSchedule = wantSection === undefined;
-    if (
-      state.matches.length >= MAX_MATCHES ||
-      (live && state.scheduleScope < 0 && !wholeSchedule)
-    ) {
-      state.stop = true;
-    }
+    const done =
+      wantId === undefined
+        ? live && state.scheduleScope < 0 && !wholeSchedule
+        : state.matches.length > 0;
+    if (state.matches.length >= MAX_MATCHES || done) state.stop = true;
   };
 
   for await (const chunk of chunks) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FormatSchema,
+  ProvisionIdSchema,
   RefreshSchema,
   SearchParamsSchema,
   SearchResponseSchema,
@@ -33,6 +34,18 @@ describe("identifier schemas", () => {
     expect(r.success).toBe(false);
     expect(r.error?.issues[0]?.message).toContain('Unknown subtype "member"');
     expect(VersionIdSchema.safeParse("act_public_2007_97").success).toBe(false);
+  });
+
+  it("accepts and trims a provision ID, and refuses any other form with the parser's message", () => {
+    expect(ProvisionIdSchema.parse(" DLM1512304 ")).toBe("DLM1512304");
+    expect(ProvisionIdSchema.parse("LMS268923")).toBe("LMS268923");
+    for (const bad of ["dlm1512304", "DLM", "DLM1512304/x", "act_public_2007_97", ""]) {
+      const r = ProvisionIdSchema.safeParse(bad);
+      expect(r.success).toBe(false);
+      expect(r.error?.issues.map((issue) => issue.message)).toEqual([
+        "provision_id must be DLM or LMS (capital letters) followed by 1 to 12 digits, e.g. DLM1512304.",
+      ]);
+    }
   });
 });
 

@@ -41,6 +41,7 @@ describe("get_table_of_contents", () => {
       schedule: null,
       repealed: false,
       within: [],
+      provision_id: "DLM5865754",
     });
   });
 
@@ -273,7 +274,7 @@ describe("get_provision_text", () => {
     const cz23 = await getProvisionText.run({ version_id: id, section: "CZ 23" }, d, signal);
     expect(cz23.provision.repealed).toBe(false);
     expect(cz23.notes.join(" ")).toContain(
-      "This label appears 2 times (in Part C > Subpart CZ (repealed); in Part C > Subpart CZ). Used the one in Part C > Subpart CZ.",
+      "This label appears 2 times (in Part C > Subpart CZ (repealed), provision_id DLM3824856; in Part C > Subpart CZ, provision_id DLM4483203). Used the one in Part C > Subpart CZ, provision_id DLM4483203. Pass part (and subpart), or its provision_id, to choose another.",
     );
     const s24 = await getProvisionText.run({ version_id: id, section: "24" }, d, signal);
     expect(s24.provision.repealed).toBe(true);
@@ -380,7 +381,8 @@ describe("get_provision_text", () => {
   });
 
   it.each([
-    [{ version_id: V2014 }, "Provide section, schedule, or both"],
+    [{ version_id: V2014 }, "Provide section, schedule (or both), or provision_id."],
+    [{ version_id: V2014, part: "1" }, "Provide section, schedule (or both), or provision_id."],
     [{ version_id: V2014, section: "1; DROP" }, "Use the label as printed"],
     [{ version_id: V2014, section: "1", max_chars: 10 }, "Too small"],
   ])("validates input %j", (input, message) => {
@@ -538,7 +540,10 @@ describe("compare_versions", () => {
 
   it.each([
     [{ work_id: WORK, section: "1" }, "exactly one of from_as_at or from_version_id"],
-    [{ work_id: WORK, from_as_at: "2020-01-01" }, "Provide section, schedule, or both"],
+    [
+      { work_id: WORK, from_as_at: "2020-01-01" },
+      "Provide section, schedule (or both), or provision_id.",
+    ],
     [
       {
         work_id: WORK,

@@ -8,7 +8,13 @@ import { z } from "zod";
 import type { CacheLifetimes, FetchTracker, ResponseCache } from "../api/cache.js";
 import type { LegislationClient } from "../api/client.js";
 import { ApiError } from "../api/errors.js";
-import { parseVersionId, websiteUrl } from "../domain/ids.js";
+import {
+  parseProvisionId,
+  parseVersionId,
+  provisionUrls,
+  websiteUrl,
+  type ProvisionId,
+} from "../domain/ids.js";
 import type { Logger } from "../logger.js";
 import { safeCut } from "../text/slice.js";
 import { REPOSITORY_URL } from "../version.js";
@@ -242,6 +248,57 @@ export const PermalinkSchema = z
 export function permalink(versionId: string): string | null {
   const parsed = parseVersionId(versionId);
   return parsed.ok ? (websiteUrl(parsed.value, "html") ?? null) : null;
+}
+
+/**
+ * The DLM or LMS ID in an element's `id` attribute, or null. The XML is outside input like any
+ * other, so an `id` that is not in the one ID format is never returned or put in a link.
+ */
+export function provisionIdOf(elementId: string | null): ProvisionId | null {
+  if (elementId === null) return null;
+  const parsed = parseProvisionId(elementId);
+  return parsed.ok ? parsed.value : null;
+}
+
+/** Output fields that identify one provision and link to it. */
+export const ProvisionLinksShape = {
+  provision_id: z
+    .string()
+    .nullable()
+    .describe(
+      "The provision's DLM or LMS ID in the official XML, e.g. DLM1512304. PCO says an ID stays with its element across versions, and that DLM IDs are unique across the corpus. Pass it as provision_id to get_provision_text or compare_versions to select exactly this provision, whatever its label. Null if the XML gives it no such ID.",
+    ),
+  provision_permalink: z
+    .string()
+    .nullable()
+    .describe(
+      "Dated legislation.govt.nz link to this provision in exactly the version that was read: that version's permalink, then # and the provision_id (use it in citations). Null if the provision has no ID, and for agency-published records.",
+    ),
+  latest_url: z
+    .string()
+    .nullable()
+    .describe(
+      "PCO says legislation.govt.nz redirects this address to the newest version that contains the provision. That is website behaviour, not a documented API feature. It is not tied to one dated version, so what it shows can change. For a citation of what was read, use the dated permalink (provision_permalink). Null if the provision has no ID, and for agency-published records.",
+    ),
+};
+
+/**
+ * A provision's ID and the two links built from it (src/domain/ids.ts). The links are null when
+ * the element has no ID, or the version has no official website address (agency-published
+ * records, as for {@link permalink}).
+ */
+export function provisionLinks(
+  versionId: string,
+  elementId: string | null,
+): { provision_id: string | null; provision_permalink: string | null; latest_url: string | null } {
+  const id = provisionIdOf(elementId);
+  const version = parseVersionId(versionId);
+  const urls = id !== null && version.ok ? provisionUrls(version.value, id) : undefined;
+  return {
+    provision_id: id,
+    provision_permalink: urls?.dated ?? null,
+    latest_url: urls?.latest ?? null,
+  };
 }
 
 /**

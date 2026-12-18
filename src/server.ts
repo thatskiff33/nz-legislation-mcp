@@ -71,6 +71,7 @@ export function serverInstructions(lifetimes: CacheLifetimes | undefined): strin
     "Tools for New Zealand legislation from the official legislation.govt.nz API (Parliamentary Counsel Office).",
     "Typical flow: search_legislation to find a work_id; get_legislation (with as_at for a past date) for the version and links; get_table_of_contents for section labels; get_provision_text to read a section; compare_versions to see what changed; list_versions for the amendment history.",
     "Cite the title, version date and the dated permalink (it does not change when the law is amended). Results are not legal advice; tell the user to check the official version on legislation.govt.nz.",
+    "Provisions usually have a provision_id (null where the XML gives none; every section in the Acts this project checked had one). It is a DLM or LMS ID, and PCO says an ID stays with its element across versions. get_provision_text and compare_versions accept it in place of labels: it picks one provision where a label repeats, and compare_versions matches a provision by its ID in both versions, also where its label differs. PCO says the website redirects a provision's latest_url to the newest version that contains it; for a citation of what was read, use the dated links (permalink or provision_permalink).",
     "Each user's API key has a daily quota (get_api_quota), so prefer specific searches over many broad ones.",
     ...(lifetimes === undefined
       ? []

@@ -13,23 +13,67 @@ version on [legislation.govt.nz](https://www.legislation.govt.nz) before relying
 
 ## What it can do
 
-| Tool                    | What it does                                                                                 |
-| ----------------------- | -------------------------------------------------------------------------------------------- |
-| `search_legislation`    | Find Acts, Bills, secondary legislation and amendment papers by title, full text or filters. |
-| `get_legislation`       | One work or version, including the version in force on a past date (`as_at`).                |
-| `list_versions`         | The point-in-time version history of a work.                                                 |
-| `get_table_of_contents` | Parts, subparts, sections and schedules.                                                     |
-| `get_provision_text`    | The text of a section, schedule clause or schedule, from the official XML.                   |
-| `compare_versions`      | What changed in a provision between two versions or dates.                                   |
-| `get_api_quota`         | How much of your daily API quota was left when the API last answered (makes no API call).    |
+| Tool                    | What it does                                                                                                  |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `search_legislation`    | Find Acts, Bills, secondary legislation and amendment papers by title, full text or filters.                  |
+| `get_legislation`       | One work or version, including the version in force on a past date (`as_at`).                                 |
+| `list_versions`         | The point-in-time version history of a work.                                                                  |
+| `get_table_of_contents` | Parts, subparts, sections and schedules, each with its provision ID where it has one.                         |
+| `get_provision_text`    | The text of a section, schedule clause or schedule (or, by its ID, a part or subpart), from the official XML. |
+| `compare_versions`      | What changed in a provision between two versions or dates.                                                    |
+| `get_api_quota`         | How much of your daily API quota was left when the API last answered (makes no API call).                     |
 
 For clients that support them, there are also:
 
 - Resources you can attach as context: `legislation://version/{version_id}/contents`,
-  `.../section/{section}` and `.../schedule/{schedule}` (for example
-  `legislation://version/act_public_1976_33_en_2014-01-01/section/6A`).
+  `.../section/{section}`, `.../schedule/{schedule}` and `.../provision/{provision_id}` (for
+  example `legislation://version/act_public_1976_33_en_2014-01-01/section/6A`, or the same
+  section by its ID, `.../provision/DLM5865754`).
 - Two prompts: `find_provision` (find and quote the provision on a topic) and `what_changed`
   (how legislation, or one provision, has changed since a date).
+
+## Provision IDs and links
+
+The official XML gives elements an ID, such as `DLM1512304` or (for newer ones) `LMS268933`. In
+the Acts this project checked (two documents of the Income Tax Act 2007 and one of the Secondary
+Legislation Act 2021), every section, subpart and schedule had an ID, and all but one part. Other
+kinds of legislation have not been checked. The Parliamentary Counsel Office (PCO) said by email
+on 17 December 2026 (summarised here) that a DLM ID is unique across the corpus and stable across
+versions, that newer IDs start with LMS, and that an ID stays the same for the lifetime of the
+element it was given to. The server returns these IDs and accepts them:
+
+- `get_table_of_contents` gives each entry's `provision_id` (null where the entry has none).
+- `get_provision_text` and `compare_versions` return, for the provision they read:
+  - `provision_id`: its ID, or null if the XML gives it none.
+  - `provision_permalink`: a dated link to the provision in exactly the version that was read.
+    Use this one in citations.
+  - `latest_url`: an address that, PCO said, the legislation website redirects to the newest
+    version that contains the provision. It is not tied to one dated version, so what it shows
+    can change.
+- Both tools accept `provision_id` in place of `section`, `schedule`, `part` and `subpart`
+  (give an ID or labels, not both). An ID picks one provision where a label repeats, such as
+  clause numbers that restart in each part of a schedule. It can also select a whole part or
+  subpart, which labels cannot. Subsections and paragraphs had no ID in the Acts checked.
+- `compare_versions` by ID looks for the same ID in both versions. If both have it but under a
+  different label, or (for a schedule clause, part or subpart) in a different part or schedule,
+  it compares the two as one provision, gives both descriptions, and says the provision appears
+  to have been renumbered or moved. When only one of the two versions has the ID, it says which,
+  without saying why.
+
+Limits to know about:
+
+- The links are null when a provision has no ID, and for agency-published records, which have no
+  official website address.
+- The server builds `latest_url` but never opens it. Your browser follows it, and where it
+  lands is decided by the legislation website. The redirect behind it is website behaviour, not
+  a documented API feature, and this project has checked it on two addresses only.
+- A dated link can stop working if PCO republishes a version under a new ID. This is this
+  project's reading of how versions are published, not something PCO has said.
+- Not checked: whether an ID is kept when a provision is repealed and replaced, instead of
+  amended; a real provision keeping its ID through a change of label (the tests for that use an
+  invented Act); what `latest_url` does for an ID that is no longer in the newest version; bills,
+  amendment papers and secondary legislation; and documents published without IDs, if there are
+  any. See [docs/api-notes.md](docs/api-notes.md).
 
 ## Quick start
 
