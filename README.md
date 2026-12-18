@@ -21,7 +21,7 @@ version on [legislation.govt.nz](https://www.legislation.govt.nz) before relying
 | `get_table_of_contents` | Parts, subparts, sections and schedules.                                                     |
 | `get_provision_text`    | The text of a section, schedule clause or schedule, from the official XML.                   |
 | `compare_versions`      | What changed in a provision between two versions or dates.                                   |
-| `get_api_quota`         | How much of your daily API quota is left (makes no API call).                                |
+| `get_api_quota`         | How much of your daily API quota was left when the API last answered (makes no API call).    |
 
 For clients that support them, there are also:
 
@@ -99,6 +99,56 @@ Not tested (owner decision, 8 November 2026): Codex CLI on its own, Cursor, Grok
 xAI API) and the Claude Code plugin. The other clients in [docs/clients.md](docs/clients.md),
 Claude on the web or mobile, and clients on macOS or Linux were not part of these checks. Their
 set-up steps have not been checked by hand.
+
+## Caching and freshness
+
+The Legislation API is a live view: it changes through the day as the Parliamentary Counsel
+Office (PCO) publishes legislation. To answer faster and make fewer requests against your daily
+quota, the server keeps results in its own memory and reuses them:
+
+| What is kept                                                                        | For up to (default) | Setting                           |
+| ----------------------------------------------------------------------------------- | ------------------- | --------------------------------- |
+| Search results, the list of versions of a work, and the record of one dated version | 24 hours            | `LEGISLATION_NZ_CACHE_HOURS`      |
+| Provision text read from one dated version                                          | 7 days              | `LEGISLATION_NZ_CACHE_TEXT_HOURS` |
+
+Any one Act changes rarely, so results are kept for hours or days instead of being fetched
+again each time. The cost is freshness. Within those times the server answers from memory without asking
+the API again. After PCO publishes a new version, the server can keep calling the old one the
+latest for up to 24 hours (by default), and a correction to an existing version may not show in
+its text for up to 7 days, unless a refresh is asked for.
+
+- Results say when they were fetched. When any part of a result came from the cache, a note in
+  the result gives the date and time (New Zealand time, marked NZDT or NZST) that the oldest
+  part was fetched from PCO, and roughly how long ago that was. A result with no such note used
+  no kept copy (error messages carry no note). The note is in the result's `notes`, which
+  `list_versions` results now have too.
+- You can ask for a refresh. Every tool that reads legislation accepts `refresh: true`, which
+  uses nothing kept from before that call: it asks PCO again and replaces the kept copy. Ask
+  your assistant to refresh when it matters whether something was published recently, or check
+  [legislation.govt.nz](https://www.legislation.govt.nz). Text attached as a resource cannot
+  ask for a refresh, so it uses a kept copy when there is one.
+- You can change the lifetimes. Set `LEGISLATION_NZ_CACHE_HOURS` or
+  `LEGISLATION_NZ_CACHE_TEXT_HOURS`, where you configure the server, to a number of hours
+  greater than 0 and at most 8760 (one year). Decimals are allowed: `0.25` is 15 minutes.
+- To turn the cache off, set `LEGISLATION_NZ_CACHE=off`. Each request then goes to the API, and
+  each page of a long provision downloads the document again. The two lifetime settings are
+  then not used, but they are still checked at start-up: a value that is not valid stops the
+  server.
+- The quota figures can be old. `get_api_quota` reports what the API said the last time it
+  answered a request. A call answered from the cache makes no API request, so those figures
+  can be a day or more old. The result says when they were seen (`observed_at`) and when the
+  quota resets (`resets_at`).
+- The cache lives only in the memory of the running server, on your own device or your own
+  server. Nothing is written to disk or sent anywhere else, and it is emptied when the server
+  stops. A self-hosted endpoint has one cache, used by every account you let in (which should
+  be only you, because the API key is personal).
+- PCO replied by email on 17 December 2026 that it has no concerns with caching responses,
+  technically or under the API terms of use, and that how much to cache is this project's call.
+  That reply was to a proposal for an optional cache, off by default and not shared between
+  users, kept for up to 1 hour (10 minutes for searches). Having the cache on by default, the
+  24-hour and 7-day lifetimes, and one cache per self-hosted endpoint are this project's own
+  choices, made by its owner on 18 December 2026, after that reply. See
+  [docs/api-notes.md](docs/api-notes.md).
 
 ## Security and privacy
 

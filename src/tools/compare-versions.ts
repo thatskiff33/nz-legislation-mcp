@@ -1,10 +1,17 @@
 /** compare_versions: what changed in one provision between two versions or dates. */
 import { z } from "zod";
+import { FetchTracker } from "../api/cache.js";
 import { readLegislation, type ReadResult } from "../text/document.js";
 import { safeCut } from "../text/slice.js";
 import { diffLines, formatDiff } from "../text/diff.js";
-import { VersionIdSchema, WorkIdSchema } from "../domain/schemas.js";
-import { defineTool, READ_ONLY_API_TOOL, ToolInputError, type ToolDeps } from "./shared.js";
+import { RefreshSchema, VersionIdSchema, WorkIdSchema } from "../domain/schemas.js";
+import {
+  cacheNotes,
+  defineTool,
+  READ_ONLY_API_TOOL,
+  ToolInputError,
+  type ToolDeps,
+} from "./shared.js";
 import {
   describeScope,
   describeTarget,
@@ -16,7 +23,7 @@ import {
   versionInfo,
   VersionInfoShape,
 } from "./text-common.js";
-import { compareVersionIds, selectVersion } from "./versions.js";
+import { compareVersionDates, selectVersion } from "./versions.js";
 
 const MAX_DIFF_CHARS = 30_000;
 
@@ -31,6 +38,7 @@ const InputSchema = z
       .optional()
       .describe("Later date (YYYY-MM-DD). Defaults to today in New Zealand."),
     to_version_id: VersionIdSchema.optional().describe("Or: the later version exactly."),
+    refresh: RefreshSchema,
   })
   .superRefine((args, ctx) => {
     if (args.section === undefined && args.schedule === undefined) {
@@ -122,30 +130,39 @@ export const compareVersions = defineTool({
     "Show what changed in one section, schedule clause or schedule between two versions of a work, as a line diff.",
     "Give the earlier version by from_as_at or from_version_id, and the later by to_as_at or to_version_id (default today in New Zealand).",
     "Useful for 'what changed since' questions; it compares consolidated text, so check amending Acts for commencement and application details.",
+    "Two versions with the same date can be compared by version_id, in either order.",
   ].join(" "),
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, deps, signal) {
+    // One tracker for both sides: the note gives the oldest cached part of the whole result,
+    // and what one side fetches during this call is not a cached part when the other reads it.
+    const tracker = new FetchTracker();
+    const { refresh } = args;
     const from = await selectVersion(
       args.from_version_id === undefined
-        ? { work_id: args.work_id, as_at: args.from_as_at }
-        : { version_id: args.from_version_id },
+        ? { work_id: args.work_id, as_at: args.from_as_at, refresh }
+        : { version_id: args.from_version_id, refresh },
       deps,
       signal,
+      tracker,
     );
     const to = await selectVersion(
       args.to_version_id === undefined
-        ? { work_id: args.work_id, as_at: args.to_as_at }
-        : { version_id: args.to_version_id },
+        ? { work_id: args.work_id, as_at: args.to_as_at, refresh }
+        : { version_id: args.to_version_id, refresh },
       deps,
       signal,
+      tracker,
     );
     const fromId = from.record.version_id;
     const toId = to.record.version_id;
     // Refuse a reversed comparison rather than describe the history backwards (an inserted
-    // provision would read as repealed).
-    if (compareVersionIds(fromId, toId) > 0) {
+    // provision would read as repealed). Versions that share a date are compared either way
+    // round: a letter after the date does not say which came first.
+    const order = compareVersionDates(fromId, toId);
+    if (order > 0) {
       throw new ToolInputError(
         args.to_as_at === undefined && args.to_version_id === undefined
           ? `The "from" version (${fromId}) is later than today's version (${toId}), which "to" defaulted to. Pass a later to_as_at or to_version_id, or an earlier "from".`
@@ -159,6 +176,7 @@ export const compareVersions = defineTool({
     ];
     const what = describeTarget(args.section, args.schedule);
     const same = fromId === toId;
+    const sameDate = !same && order === 0;
 
     const target = {
       section: args.section,
@@ -176,10 +194,27 @@ export const compareVersions = defineTool({
     }
     if (same)
       notes.push("Both dates resolve to the same version, so nothing changed between them.");
+    if (sameDate)
+      notes.push(
+        `Both versions have the same date (${fromId} and ${toId}). A letter after the date is added to keep IDs unique and is not a reliable sign of which version came first, so read the diff as the differences between the two, not as a change over time.`,
+      );
     if (before.found === null)
-      notes.push(`${what} does not exist in the earlier version (it was added).`);
+      notes.push(
+        sameDate
+          ? `${what} is in ${toId} but not in ${fromId}.`
+          : `${what} does not exist in the earlier version (it was added).`,
+      );
     if (after.found === null)
-      notes.push(`${what} does not exist in the later version (it was repealed or renumbered).`);
+      notes.push(
+        sameDate
+          ? `${what} is in ${fromId} but not in ${toId}.`
+          : `${what} does not exist in the later version (it was repealed or renumbered).`,
+      );
+
+    if (before.incomplete || after.incomplete)
+      notes.push(
+        "The official XML of at least one of these versions could not be read to the end, so this comparison may be incomplete or wrong. Try again, or check the versions on legislation.govt.nz.",
+      );
 
     const split = (text: string | null): string[] => (text === null ? [] : text.split("\n"));
     const lines = diffLines(split(before.text), split(after.text));
@@ -221,7 +256,8 @@ export const compareVersions = defineTool({
       lines_removed: removed,
       diff,
       diff_truncated: truncated,
-      notes,
+      // The XML of each side is downloaded on every call, so only the API lookups can be cached.
+      notes: [...notes, ...cacheNotes(tracker, deps.now())],
     };
   },
 });

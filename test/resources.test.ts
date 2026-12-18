@@ -5,7 +5,7 @@ import { createServer } from "../src/server.js";
 import type { ToolDeps } from "../src/tools/shared.js";
 import { json, status, type Step } from "./api/fake-fetch.js";
 import { bigAct, loadXml } from "./text/xml.js";
-import { deps as makeDeps } from "./tools/harness.js";
+import { cachedDeps, deps as makeDeps, testClock } from "./tools/harness.js";
 
 const WORK = "act_public_1976_33";
 const V2014 = `${WORK}_en_2014-01-01`;
@@ -181,6 +181,32 @@ describe("resource formatting", () => {
     expect(text).toContain("This label appears 2 times");
     expect(text).toContain("use the get_provision_text tool with part and subpart");
     expect(text).not.toContain("Pass part (and subpart) to choose another.");
+  });
+
+  it("uses the cache, says when a kept copy was fetched, and points to the tool for a refresh", async () => {
+    const clock = testClock(Date.parse("2026-12-18T03:10:00Z"));
+    const cached = cachedDeps([record(V2014)], clock.now, { [V2014]: WAITANGI });
+    const { client: c } = await connect([], {}, cached.deps);
+    const fetched =
+      "The oldest part was fetched from PCO on 18 December 2026 at 4:10 pm NZDT (about 3 hours ago).";
+    const section = `legislation://version/${V2014}/section/2`;
+    const contents = `legislation://version/${V2014}/contents`;
+
+    expect(textOf(await c.readResource({ uri: section }))).not.toContain("cache");
+    clock.at(clock.now() + 3 * 60 * 60_000);
+    const again = textOf(await c.readResource({ uri: section }));
+    expect(again).toContain(
+      `${fetched} To ask PCO again, use the get_provision_text tool with refresh: true (a resource read cannot ask for it).`,
+    );
+    const listed = textOf(await c.readResource({ uri: contents }));
+    expect(listed).toContain(
+      `${fetched} To ask PCO again, use the get_table_of_contents tool with refresh: true (a resource read cannot ask for it).`,
+    );
+    // A resource URI has no way to pass refresh, so the tool's wording is not repeated.
+    expect(again + listed).not.toContain("repeat the call");
+    // One API request and one download served the section twice; contents reads the XML itself.
+    expect(cached.fake.calls).toHaveLength(1);
+    expect(cached.downloads()).toBe(2);
   });
 
   it("omits the permalink for agency-published records", async () => {

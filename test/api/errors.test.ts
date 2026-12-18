@@ -38,13 +38,17 @@ describe("xmlErrors (the text download from the website)", () => {
 
   it("says what to do for a missing or oversized text", () => {
     expect(xmlErrors.notFound("v1", PAGE).message).toContain(
-      "use list_versions to pick another version",
+      "use list_versions with refresh: true to pick another version",
     );
     expect(xmlErrors.tooLarge(64 * 1024 * 1024, PAGE).message).toContain("64 MB safety limit");
     expect(xmlErrors.tooLarge(64 * 1024 * 1024, PAGE).message).toContain(
       `otherwise read it on the official page: ${PAGE}`,
     );
     expect(xmlErrors.notFound("v1", PAGE).message).toContain(PAGE);
+    // A version corrected in place can come back under a lettered ID (docs/api-notes.md).
+    expect(xmlErrors.notFound("v1", PAGE).message).toContain(
+      "republished the version under a slightly different ID",
+    );
   });
 });
 

@@ -1,12 +1,7 @@
 import { DUMMY_KEY } from "../dummy-key.js";
 import { describe, expect, it, vi } from "vitest";
-import { MemoryCache } from "../../src/api/cache.js";
-import {
-  buildApiUrl,
-  CACHE_TTL_MS,
-  LegislationClient,
-  type ClientOptions,
-} from "../../src/api/client.js";
+import { cacheLifetimes, FetchTracker, MemoryCache, nextMark } from "../../src/api/cache.js";
+import { buildApiUrl, LegislationClient, type ClientOptions } from "../../src/api/client.js";
 import { ApiError } from "../../src/api/errors.js";
 import { SearchParamsSchema } from "../../src/domain/schemas.js";
 import { createLogger } from "../../src/logger.js";
@@ -162,6 +157,20 @@ describe("status handling", () => {
       await expect(again.c.getVersion(VERSION_ID)).resolves.toBeTruthy();
     },
   );
+
+  it("says a missing version may have been republished under a lettered ID", async () => {
+    const { c } = client([status(404), status(404)]);
+    const version = await expectApiError(c.getVersion(VERSION_ID), "not_found");
+    expect(version.message).toContain("republished the version under a slightly different ID");
+    expect(version.message).toContain("list_versions with refresh: true shows the current IDs");
+    // Only a version_id can gain a letter: other 404s carry no such hint.
+    const work = await expectApiError(
+      c.listVersions({ work_id: "act_public_1900_1" }),
+      "not_found",
+    );
+    expect(work.message).not.toContain("republished");
+    expect(work.message.endsWith("to find a valid one.")).toBe(true);
+  });
 
   it("names the missing thing on 404", async () => {
     const { c } = client([status(404)]);
@@ -604,17 +613,192 @@ describe("coalescing and caching", () => {
     expect(fake.calls).toHaveLength(2);
   });
 
-  it("serves from the optional memory cache until the TTL passes", async () => {
-    let now = 0;
-    const cache = new MemoryCache(10, () => now);
-    const { c, fake } = client([json(fixture("version-latest")), json(fixture("version-latest"))], {
-      cache,
+  it.each([
+    ["by default: 24 hours", undefined, 24 * 60 * 60_000],
+    ["as configured: 15 minutes", cacheLifetimes({ current: 0.25, text: 9 }), 15 * 60_000],
+  ])(
+    "keeps searches, version lists and version records for the lifetime given, %s",
+    async (_name, lifetimes, lifetimeMs) => {
+      let now = 0;
+      const cache = new MemoryCache(10, () => now);
+      const [list, record, found] = [
+        fixture("work-versions-page1"),
+        fixture("version-latest"),
+        fixture("search-works"),
+      ];
+      const { c, fake } = client(
+        [json(list), json(record), json(found), json(list), json(record), json(found)],
+        { cache, cacheLifetimes: lifetimes },
+      );
+      const work = { work_id: "act_public_2007_97" };
+      const all = async (): Promise<void> => {
+        await c.listVersions(work);
+        await c.getVersion(VERSION_ID);
+        await c.searchWorks(search);
+      };
+      await all();
+      expect(fake.calls).toHaveLength(3);
+      now = lifetimeMs - 1;
+      await all();
+      expect(fake.calls).toHaveLength(3);
+      now = lifetimeMs;
+      await c.listVersions(work);
+      expect(fake.calls).toHaveLength(4);
+      expect(fake.calls[3]?.url).toContain("/v0/works/act_public_2007_97/versions/");
+      await c.getVersion(VERSION_ID);
+      expect(fake.calls).toHaveLength(5);
+      expect(fake.calls[4]?.url).toContain(`/v0/versions/${VERSION_ID}/`);
+      await c.searchWorks(search);
+      expect(fake.calls).toHaveLength(6);
+      expect(fake.calls[5]?.url).toContain("/v0/works/?");
+    },
+  );
+
+  it("tells a tracker when the response used was fetched: now, or when it was cached", async () => {
+    let now = 1000;
+    const clock = (): number => now;
+    const { c, fake } = client([json(fixture("version-latest"))], {
+      cache: new MemoryCache(10, clock),
+      now: clock,
+    });
+    const live = new FetchTracker();
+    await c.getVersion(VERSION_ID, { tracker: live });
+    // A live read is not a cached one.
+    expect([live.oldestCached, live.spreadMs]).toEqual([undefined, 0]);
+
+    // Work that starts a minute later reads the copy stored at 1000: a cached one.
+    now = 61_000;
+    const later = new FetchTracker();
+    await c.getVersion(VERSION_ID, { tracker: later });
+    expect(later.oldestCached).toBe(1000);
+    // The live read was recorded at the time it arrived: the two are 0 ms apart.
+    later.absorb(live);
+    expect(later.spreadMs).toBe(0);
+
+    // The work that fetched that copy reads it back: still not a cached one.
+    await c.getVersion(VERSION_ID, { tracker: live });
+    expect(live.oldestCached).toBeUndefined();
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("knows a copy from before the work started even when the clock has been set back", async () => {
+    let now = 10 * 60_000;
+    const clock = (): number => now;
+    const { c, fake } = client([json(fixture("version-latest"))], {
+      cache: new MemoryCache(10, clock),
+      now: clock,
     });
     await c.getVersion(VERSION_ID);
-    await c.getVersion(VERSION_ID);
+    // The clock is corrected back two minutes; a minute later the copy is read.
+    now = 9 * 60_000;
+    const tracker = new FetchTracker();
+    await c.getVersion(VERSION_ID, { tracker });
+    // Its stored time is later than "now", but it was stored before this work started.
+    expect(tracker.oldestCached).toBe(10 * 60_000);
     expect(fake.calls).toHaveLength(1);
-    now += CACHE_TTL_MS.version + 1;
+  });
+
+  it("counts a request joined while in flight as fetched for the joining call", async () => {
+    let release: (r: Response) => void = () => undefined;
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const fetchFn = vi.fn(() => pending) as unknown as typeof fetch;
+    const c = new LegislationClient({
+      apiKey: new Secret(KEY),
+      timeoutMs: 5000,
+      fetch: fetchFn,
+      cache: new MemoryCache(10),
+    });
+    // The first caller starts the request. A refresh that starts later joins it.
+    const first = c.getVersion(VERSION_ID);
+    const tracker = new FetchTracker();
+    const joined = c.getVersion(VERSION_ID, { storedAfter: tracker.started, tracker });
+    release(json(fixture("version-latest"))());
+    await Promise.all([first, joined]);
+    // The response arrived after the refresh began, so it is not an old copy: no second
+    // request, and nothing reported as cached.
+    expect(fetchFn).toHaveBeenCalledOnce();
+    expect(tracker.oldestCached).toBeUndefined();
+  });
+
+  it("gives every caller of one shared request the same fetch time and mark", async () => {
+    // The clock moves on every reading, so two separate readings would differ.
+    let now = 5000;
+    const { c, fake } = client([json(fixture("version-latest"))], { now: () => (now += 1000) });
+    // Trackers that count everything as cached, so each reports the fetch time it was given.
+    const [first, second] = [new FetchTracker(Infinity), new FetchTracker(Infinity)];
+    await Promise.all([
+      c.getVersion(VERSION_ID, { tracker: first }),
+      c.getVersion(VERSION_ID, { tracker: second }),
+    ]);
+    expect(first.oldestCached).toBeGreaterThan(5000);
+    expect(second.oldestCached).toBe(first.oldestCached);
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("counts a response that arrives after the work started as fetched for it, cache or no cache", async () => {
+    for (const cache of [new MemoryCache(10), undefined]) {
+      const { c } = client([json(fixture("version-latest"))], { cache });
+      const tracker = new FetchTracker();
+      await c.getVersion(VERSION_ID, { tracker });
+      expect(tracker.oldestCached).toBeUndefined();
+      // Judged from a later start, the same response is from before.
+      const later = new FetchTracker();
+      later.absorb(tracker);
+      expect(later.oldestCached).toBeDefined();
+    }
+  });
+
+  it("uses a cached copy only if it was stored after the mark asked for, and keeps the new one", async () => {
+    // The clock runs backwards throughout: the order of events decides, not the time.
+    let now = 9000;
+    const clock = (): number => (now -= 1000);
+    const list = fixture("work-versions-page1") as { total: number };
+    const [second, third] = [list.total + 1, list.total + 2];
+    const { c, fake } = client(
+      [json(list), json({ ...list, total: second }), json({ ...list, total: third })],
+      { cache: new MemoryCache(10, clock), now: clock },
+    );
+    const work = { work_id: "act_public_2007_97" };
+    const before = nextMark();
+    await c.listVersions(work);
+    const after = nextMark();
+    // Stored after `before`: good enough for a reader that asks for that, or for anything.
+    expect((await c.listVersions(work, { storedAfter: before })).total).toBe(list.total);
+    expect((await c.listVersions(work)).total).toBe(list.total);
+    expect(fake.calls).toHaveLength(1);
+    // Stored before `after`: the API is asked.
+    expect((await c.listVersions(work, { storedAfter: after })).total).toBe(second);
+    expect(fake.calls).toHaveLength(2);
+    // The new copy replaced the old one, and was stored after `after`.
+    expect((await c.listVersions(work)).total).toBe(second);
+    expect((await c.listVersions(work, { storedAfter: after })).total).toBe(second);
+    expect(fake.calls).toHaveLength(2);
+    // Infinity always asks the API.
+    expect((await c.listVersions(work, { storedAfter: Infinity })).total).toBe(third);
+    expect(fake.calls).toHaveLength(3);
+  });
+
+  it("drops the cached copy when a fresh read finds the API no longer has it", async () => {
+    const record = fixture("version-latest");
+    const { c, fake } = client([json(record), status(404), json(record)], {
+      cache: new MemoryCache(10),
+    });
     await c.getVersion(VERSION_ID);
+    await expectApiError(c.getVersion(VERSION_ID, { storedAfter: Infinity }), "not_found");
+    // The copy from before the 404 is gone, so the next ordinary read asks the API.
+    await c.getVersion(VERSION_ID);
+    expect(fake.calls).toHaveLength(3);
+  });
+
+  it("keeps the cached copy when a fresh read fails for another reason", async () => {
+    const { c, fake } = client([json(fixture("version-latest")), status(500)], {
+      cache: new MemoryCache(10),
+    });
+    const first = await c.getVersion(VERSION_ID);
+    await expectApiError(c.getVersion(VERSION_ID, { storedAfter: Infinity }), "upstream_error");
+    expect(await c.getVersion(VERSION_ID)).toBe(first);
     expect(fake.calls).toHaveLength(2);
   });
 });

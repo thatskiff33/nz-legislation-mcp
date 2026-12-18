@@ -66,6 +66,17 @@ function strictParams<T extends z.ZodRawShape>(shape: T): z.ZodObject<T, z.core.
   });
 }
 
+/**
+ * Tool input shared by every tool that reads the API or the text cache. It is an option of the
+ * tool call, not an API parameter: it is never sent to the API.
+ */
+export const RefreshSchema = z
+  .boolean()
+  .optional()
+  .describe(
+    "Set true to ask PCO again instead of using this server's cached copy. Use it when it matters whether something was published recently. Default false.",
+  );
+
 // ---------------------------------------------------------------------------
 // Identifier input schemas (the parser enforces length, grammar and vocabulary)
 // ---------------------------------------------------------------------------
@@ -187,6 +198,7 @@ export const SearchParamsSchema = strictParams({
     .describe(
       `Results per page, 1 to ${String(MAX_SEARCH_PER_PAGE)}. Default ${String(API_LIMITS.defaultPerPage)}.`,
     ),
+  refresh: RefreshSchema,
 }).superRefine((params, ctx) => {
   // Reject type-specific filters used without (or with the wrong) legislation_type.
   for (const type of LEGISLATION_TYPES) {
@@ -221,11 +233,12 @@ export type SearchParams = z.infer<typeof SearchParamsSchema>;
 /**
  * Converts validated search params into API query parameters.
  * Our input names match the API's except `administering_agency` (API: `administering_agencies`).
+ * `refresh` is an option of the tool call, not an API parameter, and is left out.
  */
 export function toSearchQuery(params: SearchParams): URLSearchParams {
   const query = new URLSearchParams();
-  for (const [key, value] of Object.entries<string | number | undefined>(params)) {
-    if (value === undefined) continue;
+  for (const [key, value] of Object.entries<string | number | boolean | undefined>(params)) {
+    if (value === undefined || key === "refresh") continue;
     query.set(key === "administering_agency" ? "administering_agencies" : key, String(value));
   }
   return query;
@@ -236,6 +249,7 @@ export const VersionListParamsSchema = strictParams({
   sort: z.enum(VERSION_SORTS).optional().describe("desc (newest first, default) or asc."),
   page: pageParam,
   per_page: perPageParam,
+  refresh: RefreshSchema,
 });
 
 export type VersionListParams = z.infer<typeof VersionListParamsSchema>;

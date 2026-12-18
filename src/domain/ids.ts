@@ -6,6 +6,12 @@
  *
  * Segments never contain underscores, so `_` is a safe separator. Agency-harvested records
  * carry a `~` prefix on year, number and/or date: those values are provisional and may change.
+ *
+ * The suffix is one or more letters, added to keep IDs unique when two versions share a date at
+ * the moment one is added (PCO email, 17 December 2026). Our design choice from that: a letter
+ * is never read as an order in time, or as a sign that another version shares the date. In a
+ * check of one Act on 18 December 2026, 11 of 12 lettered versions were the only version of
+ * their date. See docs/api-notes.md.
  */
 import {
   ID_LANGUAGE,
@@ -26,7 +32,7 @@ const ID_TYPES = Object.values(ID_TYPE_BY_LEGISLATION_TYPE);
 
 // Segment grammars (ASCII only). Number: digits, optional capital letter, optional hyphen and
 // short capital/digit tail (docs example "96-B"). Date: ISO date plus up to 8 capital letters
-// distinguishing several versions on one day (docs: "one or more letters").
+// that keep IDs unique (docs: "one or more letters").
 const YEAR_RE = /^~?\d{4}$/;
 const NUMBER_RE = /^~?\d{1,7}[A-Z]?(?:-[A-Z0-9]{1,4})?$/;
 const DATE_RE = /^~?\d{4}-\d{2}-\d{2}[A-Z]{0,8}$/;
@@ -52,7 +58,7 @@ export interface VersionId {
   readonly language: typeof ID_LANGUAGE;
   /** Calendar date of the version (YYYY-MM-DD), without `~` or suffix. */
   readonly date: string;
-  /** Letters distinguishing several versions on the same date, e.g. `B`. Empty if none. */
+  /** Letters that keep the ID unique, e.g. `B`. Empty if none. Not an order within the day. */
   readonly suffix: string;
   /** True when the date segment itself carries a `~` (provisional) prefix. */
   readonly dateProvisional: boolean;

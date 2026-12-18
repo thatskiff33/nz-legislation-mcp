@@ -1,7 +1,9 @@
 /**
  * MCP resource templates, for clients that let users attach legislation as context (for example
  * Claude Desktop and VS Code). Each read runs the matching tool, so resources and tools share one
- * text pipeline, one set of input rules and one set of error messages.
+ * text pipeline, one set of input rules and one set of error messages. A resource URI cannot
+ * carry `refresh`, so a resource read always uses the cache, and its notes point to the tool
+ * for a refresh.
  *
  *   legislation://version/{version_id}/contents           table of contents
  *   legislation://version/{version_id}/section/{section}  one section
@@ -20,7 +22,12 @@ import type { z } from "zod";
 import { ApiError } from "./api/errors.js";
 import { getProvisionText } from "./tools/get-provision-text.js";
 import { getTableOfContents } from "./tools/get-table-of-contents.js";
-import { ToolInputError, type ToolDefinition, type ToolDeps } from "./tools/shared.js";
+import {
+  REFRESH_HINT,
+  ToolInputError,
+  type ToolDefinition,
+  type ToolDeps,
+} from "./tools/shared.js";
 import { TEXT_SOURCE_NOTE } from "./tools/text-common.js";
 
 /** Longest text a resource returns; longer provisions point to the paged tool. */
@@ -87,12 +94,20 @@ async function runTool<I extends z.ZodType, O extends z.ZodType>(
   }
 }
 
-/** Tool notes that mention tool-only parameters, reworded for a resource reader. */
-function forResource(note: string): string {
-  return note.replace(
-    "Pass part (and subpart) to choose another.",
-    "To read another, use the get_provision_text tool with part and subpart (resource URIs cannot choose).",
-  );
+/**
+ * Tool notes that mention tool-only parameters, reworded for a resource reader. `tool` is the
+ * tool that reads the same thing with those parameters.
+ */
+function forResource(note: string, tool: string): string {
+  return note
+    .replace(
+      "Pass part (and subpart) to choose another.",
+      "To read another, use the get_provision_text tool with part and subpart (resource URIs cannot choose).",
+    )
+    .replace(
+      REFRESH_HINT,
+      `To ask PCO again, use the ${tool} tool with refresh: true (a resource read cannot ask for it).`,
+    );
 }
 
 /** "Version <id> (<permalink>)." Agency-published records have no permalink. */
@@ -129,7 +144,7 @@ async function readContents(
     "",
     ...entries,
     "",
-    ...out.notes,
+    ...out.notes.map((note) => forResource(note, getTableOfContents.name)),
   ]);
 }
 
@@ -160,7 +175,9 @@ async function readProvision(
           `[Text continues: ${String(out.total_chars - out.continue_with.offset)} more characters. Use the get_provision_text tool with these arguments: ${JSON.stringify(out.continue_with)}.]`,
         ]),
     "",
-    ...out.notes.filter((note) => note !== TEXT_SOURCE_NOTE).map(forResource),
+    ...out.notes
+      .filter((note) => note !== TEXT_SOURCE_NOTE)
+      .map((note) => forResource(note, getProvisionText.name)),
     TEXT_SOURCE_NOTE,
   ]);
 }

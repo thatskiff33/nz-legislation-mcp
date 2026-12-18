@@ -77,7 +77,7 @@ describe("parseWorkId", () => {
 });
 
 describe("parseVersionId", () => {
-  it("parses same-day suffixes", () => {
+  it("parses the letters after a version date", () => {
     const v = mustParseVersion("act_public_2007_97_en_2025-05-29B");
     expect(v).toMatchObject({
       date: "2025-05-29",
@@ -87,7 +87,7 @@ describe("parseVersionId", () => {
     });
   });
 
-  it("accepts up to eight same-day suffix letters", () => {
+  it("accepts up to eight letters after a version date", () => {
     expect(mustParseVersion("act_public_2007_97_en_2025-05-29ABCDEFGH").suffix).toBe("ABCDEFGH");
   });
 
@@ -222,7 +222,7 @@ describe("websiteUrl", () => {
     }
   });
 
-  it("keeps same-day suffixes in the URL", () => {
+  it("keeps the letters after a version date in the URL", () => {
     expect(websiteUrl(mustParseVersion("act_public_2007_97_en_2026-06-06B"), "xml")).toBe(
       "https://www.legislation.govt.nz/act/public/2007/97/en/2026-06-06B.xml",
     );

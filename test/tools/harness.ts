@@ -1,8 +1,10 @@
 // Builds ToolDeps backed by a scripted fetch, for tool and server tests.
 import { DUMMY_KEY } from "../dummy-key.js";
+import { createResponseCache, type CacheLifetimes } from "../../src/api/cache.js";
 import { LegislationClient } from "../../src/api/client.js";
 import { silentLogger } from "../../src/logger.js";
 import { Secret } from "../../src/secret.js";
+import { createTextCache } from "../../src/tools/get-provision-text.js";
 import type { ToolDeps } from "../../src/tools/shared.js";
 import { fakeFetch, type FakeFetch, type Step } from "../api/fake-fetch.js";
 
@@ -33,8 +35,65 @@ export function deps(
     sleep: () => Promise.resolve(),
   });
   return {
-    deps: { client, logger: silentLogger, today: () => today, xml: xmlFrom(documents) },
+    deps: {
+      client,
+      logger: silentLogger,
+      today: () => today,
+      now: Date.now,
+      xml: xmlFrom(documents),
+    },
     fake,
+  };
+}
+
+/** A clock for tests: `now()` reads it, `at(ms)` sets it. */
+export function testClock(start = 0): { now: () => number; at: (ms: number) => void } {
+  let time = start;
+  return {
+    now: () => time,
+    at: (ms) => {
+      time = ms;
+    },
+  };
+}
+
+/**
+ * ToolDeps with both caches on, as in a running server, all on one clock. `lifetimes` stands
+ * for the configured lifetimes; without it the defaults apply. `downloads()` counts XML reads.
+ */
+export function cachedDeps(
+  steps: Step[],
+  now: () => number,
+  documents: Record<string, string> = {},
+  lifetimes?: CacheLifetimes,
+): { deps: ToolDeps; fake: FakeFetch; downloads: () => number } {
+  const fake = fakeFetch(...steps);
+  const client = new LegislationClient({
+    apiKey: new Secret(TEST_KEY),
+    timeoutMs: 5000,
+    fetch: fake.fn,
+    sleep: () => Promise.resolve(),
+    cache: createResponseCache(now),
+    cacheLifetimes: lifetimes,
+    now,
+  });
+  const xml = xmlFrom(documents);
+  let downloads = 0;
+  return {
+    deps: {
+      client,
+      logger: silentLogger,
+      today: () => "2026-11-02",
+      now,
+      textCache: createTextCache(now),
+      cacheLifetimes: lifetimes,
+      xml: (versionId, signal) => {
+        downloads += 1;
+        return xml(versionId, signal);
+      },
+    },
+    fake,
+    downloads: () => downloads,
   };
 }
 
