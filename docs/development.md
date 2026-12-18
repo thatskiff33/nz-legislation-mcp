@@ -26,7 +26,7 @@
 
 - TypeScript is pinned to 6.0.x (`~6.0.3`) because `typescript-eslint` supports TypeScript below 6.1 only (its peer range is `>=4.8.4 <6.1.0`). Dependabot ignores TypeScript major updates.
 - `@types/node` tracks the minimum supported Node line (22).
-- Supply-chain settings live in `pnpm-workspace.yaml`: `minimumReleaseAge` (14 days), `strictDepBuilds` (install scripts fail unless allowed per package), and a time-boxed `audit.ignore` entry tracked in issue #15.
+- Supply-chain settings live in `pnpm-workspace.yaml`: `minimumReleaseAge` (14 days) and `strictDepBuilds` (install scripts fail unless allowed per package). No advisory is excepted from `pnpm audit` or from the dependency review.
 
 ## Embedding the server
 
