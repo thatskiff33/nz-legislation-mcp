@@ -26,7 +26,10 @@ export interface ToolDeps {
   readonly logger: Logger;
   /** Today's date in New Zealand (YYYY-MM-DD); injectable for tests. */
   readonly today: () => string;
-  /** The current time (ms since epoch), for the age of cached results; injectable for tests. */
+  /**
+   * The current time (ms since epoch): when a tool call started, and the age of cached
+   * results. It must be the clock the caches use. Injectable for tests.
+   */
   readonly now: () => number;
   /** Cache of rendered provision text (absent when LEGISLATION_NZ_CACHE=off). */
   readonly textCache?: ResponseCache | undefined;
@@ -291,7 +294,10 @@ const MONTHS = [
 ] as const;
 
 /**
- * A moment as a date and time of day in New Zealand, e.g. "18 December 2026 at 4:10 pm".
+ * A moment as a date and time of day in New Zealand, e.g. "18 December 2026 at 4:10 pm NZDT".
+ * The zone (NZDT in daylight saving, otherwise NZST) is worked out from the UTC offset, which
+ * comes from time-zone data, not from locale data. It tells apart the two instants of the hour
+ * that repeats when daylight saving ends.
  *
  * @internal Exported for tests.
  */
@@ -303,10 +309,12 @@ export function dateTimeInNewZealand(moment: Date): string {
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
+    timeZoneName: "longOffset",
   });
   const hour = Number(map["hour"]);
   const month = String(MONTHS[Number(map["month"]) - 1]);
-  const time = `${String(hour % 12 === 0 ? 12 : hour % 12)}:${String(map["minute"])} ${hour < 12 ? "am" : "pm"}`;
+  const zone = map["timeZoneName"] === "GMT+13:00" ? "NZDT" : "NZST";
+  const time = `${String(hour % 12 === 0 ? 12 : hour % 12)}:${String(map["minute"])} ${hour < 12 ? "am" : "pm"} ${zone}`;
   return `${String(Number(map["day"]))} ${month} ${String(map["year"])} at ${time}`;
 }
 
@@ -321,14 +329,17 @@ export function countOf(count: number, unit: string): string {
 
 /**
  * A rough age for a cached result, e.g. "about 3 hours ago": minutes under an hour, hours under
- * two days, then days. A clock set backwards gives "less than a minute ago", never a negative.
+ * two days, then days. The unit is chosen after rounding, so it never reads "60 minutes" or
+ * "48 hours". A clock set backwards gives "less than a minute ago", never a negative.
  *
  * @internal Exported for tests.
  */
 export function roughAge(ageMs: number): string {
   if (ageMs < MINUTE_MS) return "less than a minute ago";
-  if (ageMs < HOUR_MS) return `about ${countOf(Math.round(ageMs / MINUTE_MS), "minute")} ago`;
-  if (ageMs < 2 * DAY_MS) return `about ${countOf(Math.round(ageMs / HOUR_MS), "hour")} ago`;
+  const minutes = Math.round(ageMs / MINUTE_MS);
+  if (minutes < 60) return `about ${countOf(minutes, "minute")} ago`;
+  const hours = Math.round(ageMs / HOUR_MS);
+  if (hours < 48) return `about ${countOf(hours, "hour")} ago`;
   return `about ${countOf(Math.round(ageMs / DAY_MS), "day")} ago`;
 }
 
@@ -337,14 +348,15 @@ export const REFRESH_HINT = "To ask PCO again, repeat the call with refresh: tru
 
 /**
  * The note for a result that used a cached copy: when its oldest cached part was fetched. No
- * note when nothing came from a cache. It says "some or all" because the tracker knows which
- * responses were cached, not how much of the result each one decided.
+ * note when nothing came from a cache: a copy fetched during this call is not a cached part,
+ * even if a later step of the call read it back. It says "some or all" because the tracker
+ * knows which responses were cached, not how much of the result each one decided.
  */
 export function cacheNotes(tracker: FetchTracker, now: number): string[] {
   const oldest = tracker.oldestCached;
   if (oldest === undefined) return [];
   return [
-    `Some or all of this result came from this server's cache. The oldest part was fetched from PCO on ${dateTimeInNewZealand(new Date(oldest))} NZ time (${roughAge(now - oldest)}). ${REFRESH_HINT}`,
+    `Some or all of this result came from this server's cache. The oldest part was fetched from PCO on ${dateTimeInNewZealand(new Date(oldest))} (${roughAge(now - oldest)}). ${REFRESH_HINT}`,
   ];
 }
 

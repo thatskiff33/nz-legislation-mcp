@@ -28,6 +28,14 @@
 - `@types/node` tracks the minimum supported Node line (22).
 - Supply-chain settings live in `pnpm-workspace.yaml`: `minimumReleaseAge` (14 days), `strictDepBuilds` (install scripts fail unless allowed per package), and a time-boxed `audit.ignore` entry tracked in issue #15.
 
+## Embedding the server
+
+The package entry (`src/index.ts`) exports `createServer`, which takes the dependencies the tools use (`ToolDeps` in `src/tools/shared.ts`). `src/main.ts` (`buildDeps`) shows how the command builds them.
+
+- `now` is required: a function returning the current time in milliseconds since the epoch, normally `Date.now`. A tool call uses it for the time the call started and for the age of a cached result, so it must be the clock the caches use (in this repository, `createResponseCache` and `createTextCache` take the same function).
+- `cacheLifetimes` is optional. Pass the lifetimes the caches use so that the server instructions state them; leave it out when there is no cache.
+- `list_versions` results have a `notes` field (an array of strings, empty when there is nothing to say), like the other tools.
+
 ## Continuous integration
 
 All workflows pin actions to full commit SHAs and default to read-only permissions.

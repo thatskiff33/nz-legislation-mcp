@@ -22,8 +22,12 @@ export interface CachedValue {
 }
 
 export interface ResponseCache {
-  /** The live entry for a key, or undefined if there is none or it has expired. */
-  read(key: string): CachedValue | undefined;
+  /**
+   * The live entry for a key, or undefined if there is none or it has expired. With
+   * `notOlderThan`, an entry stored before that time is not returned either (it stays until it
+   * is replaced): Infinity therefore returns nothing.
+   */
+  read(key: string, notOlderThan?: number): CachedValue | undefined;
   set(key: string, value: unknown, ttlMs: number): void;
   /** Forgets a key (used when a refresh finds its cached copy no longer holds). */
   delete(key: string): void;
@@ -67,32 +71,34 @@ export function cacheLifetimes(
 }
 
 /**
- * Records when each response used by one tool call was fetched: the time it arrived for one
- * that came from the network, the time it was stored for one that came from a cache.
+ * Records when each response used by one piece of work (a tool call, or one scan of a version
+ * list) was fetched: the time it arrived for one that came from the network, the time it was
+ * stored for one that came from a cache.
+ *
+ * `startedAt` is when that work began. A response fetched before then came from a cache. One
+ * fetched at or after it was fetched for this work, even if a later step read it back from the
+ * cache, so it is never counted as cached.
  */
 export class FetchTracker {
   #oldest = Infinity;
   #newest = -Infinity;
-  #oldestCached: number | undefined;
 
-  record(fetchedAt: number, cached: boolean): void {
+  constructor(readonly startedAt: number) {}
+
+  record(fetchedAt: number): void {
     this.#oldest = Math.min(this.#oldest, fetchedAt);
     this.#newest = Math.max(this.#newest, fetchedAt);
-    if (cached) this.#oldestCached = Math.min(this.#oldestCached ?? Infinity, fetchedAt);
   }
 
-  /** Adds everything another tracker recorded. */
+  /** Adds everything another tracker recorded (judged against this tracker's own start). */
   absorb(other: FetchTracker): void {
     this.#oldest = Math.min(this.#oldest, other.#oldest);
     this.#newest = Math.max(this.#newest, other.#newest);
-    if (other.#oldestCached !== undefined) {
-      this.#oldestCached = Math.min(this.#oldestCached ?? Infinity, other.#oldestCached);
-    }
   }
 
   /** Fetch time of the oldest response that came from a cache, or undefined if none did. */
   get oldestCached(): number | undefined {
-    return this.#oldestCached;
+    return this.#oldest < this.startedAt ? this.#oldest : undefined;
   }
 
   /** Milliseconds between the oldest and newest fetch times recorded (0 with fewer than two). */
@@ -122,18 +128,14 @@ export class MemoryCache implements ResponseCache {
     private readonly budget?: CacheBudget,
   ) {}
 
-  read(key: string): CachedValue | undefined {
+  read(key: string, notOlderThan?: number): CachedValue | undefined {
     const entry = this.#entries.get(key);
     if (entry === undefined) return undefined;
     this.#remove(key, entry);
     if (entry.expiresAt <= this.now()) return undefined;
     this.#add(key, entry);
+    if (notOlderThan !== undefined && entry.storedAt < notOlderThan) return undefined;
     return { value: entry.value, storedAt: entry.storedAt };
-  }
-
-  /** The live value for a key, without its stored time. */
-  get(key: string): unknown {
-    return this.read(key)?.value;
   }
 
   delete(key: string): void {

@@ -188,7 +188,7 @@ describe("resource formatting", () => {
     const cached = cachedDeps([record(V2014)], clock.now, { [V2014]: WAITANGI });
     const { client: c } = await connect([], {}, cached.deps);
     const fetched =
-      "The oldest part was fetched from PCO on 18 December 2026 at 4:10 pm NZ time (about 3 hours ago).";
+      "The oldest part was fetched from PCO on 18 December 2026 at 4:10 pm NZDT (about 3 hours ago).";
     const section = `legislation://version/${V2014}/section/2`;
     const contents = `legislation://version/${V2014}/contents`;
 

@@ -56,8 +56,13 @@ export interface QuotaSnapshot {
 export interface CallOptions {
   /** Aborts this caller's wait (e.g. MCP request cancellation). */
   readonly signal?: AbortSignal | undefined;
-  /** Ask the API even if a cached copy exists (the fresh result replaces the cached one). */
-  readonly fresh?: boolean | undefined;
+  /**
+   * Use a cached copy only if it was stored at or after this time (ms since epoch); otherwise
+   * ask the API, and the new result replaces the cached one. A tool call that was asked to
+   * refresh passes the time it started, so nothing is fetched twice within the call. Infinity
+   * always asks the API.
+   */
+  readonly notOlderThan?: number | undefined;
   /** Records when the response used was fetched: now, or when a cached copy was stored. */
   readonly tracker?: FetchTracker | undefined;
 }
@@ -203,16 +208,16 @@ export class LegislationClient {
     query: URLSearchParams,
     schema: z.ZodType<T>,
     what: string,
-    { signal, fresh, tracker }: CallOptions,
+    { signal, notOlderThan, tracker }: CallOptions,
     notFoundHint = "",
   ): Promise<T> {
     if (signal?.aborted === true) throw apiErrors.cancelled();
     const url = buildApiUrl(path, query);
     const key = url.toString();
 
-    const cached = fresh === true ? undefined : this.#cache?.read(key);
+    const cached = this.#cache?.read(key, notOlderThan);
     if (cached !== undefined) {
-      tracker?.record(cached.storedAt, true);
+      tracker?.record(cached.storedAt);
       return cached.value as T;
     }
 
@@ -224,7 +229,7 @@ export class LegislationClient {
         value = deepFreeze(await this.#fetchWithRetry(url, schema, what, notFoundHint));
       } catch (error) {
         // The API says this no longer exists: a copy kept from before must not outlive that
-        // answer (only a fresh read can find one here; an ordinary read had no live copy).
+        // answer (only a read with notOlderThan can find one here; an ordinary read had none).
         if (error instanceof ApiError && error.kind === "not_found") this.#cache?.delete(key);
         throw error;
       }
@@ -232,7 +237,7 @@ export class LegislationClient {
       return { value, fetchedAt: this.#now() };
     });
     const { value, fetchedAt } = await raceAbort(shared, signal);
-    tracker?.record(fetchedAt, false);
+    tracker?.record(fetchedAt);
     return value;
   }
 

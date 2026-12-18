@@ -538,15 +538,21 @@ describe("shared helpers", () => {
 
   it.each([
     // NZDT is UTC+13, NZST is UTC+12.
-    ["2026-12-18T03:10:00Z", "18 December 2026 at 4:10 pm"],
-    ["2026-12-17T11:05:00Z", "18 December 2026 at 12:05 am"], // just after midnight
-    ["2026-12-17T23:00:00Z", "18 December 2026 at 12:00 pm"], // noon
-    ["2026-12-17T22:59:00Z", "18 December 2026 at 11:59 am"],
-    ["2026-07-01T11:30:00Z", "1 July 2026 at 11:30 pm"], // winter: a fixed +13 would be 2 July
-    ["2026-01-01T00:00:00Z", "1 January 2026 at 1:00 pm"],
-    ["2025-12-31T10:59:00Z", "31 December 2025 at 11:59 pm"],
-    ["2026-02-28T20:07:00Z", "1 March 2026 at 9:07 am"],
-  ])("gives a date and time of day in New Zealand (%s)", (instant, expected) => {
+    ["2026-12-18T03:10:00Z", "18 December 2026 at 4:10 pm NZDT"],
+    ["2026-12-17T11:05:00Z", "18 December 2026 at 12:05 am NZDT"], // just after midnight
+    ["2026-12-17T23:00:00Z", "18 December 2026 at 12:00 pm NZDT"], // noon
+    ["2026-12-17T22:59:00Z", "18 December 2026 at 11:59 am NZDT"],
+    ["2026-07-01T11:30:00Z", "1 July 2026 at 11:30 pm NZST"], // winter: +13 would be 2 July
+    ["2026-01-01T00:00:00Z", "1 January 2026 at 1:00 pm NZDT"],
+    ["2025-12-31T10:59:00Z", "31 December 2025 at 11:59 pm NZDT"],
+    ["2026-02-28T20:07:00Z", "1 March 2026 at 9:07 am NZDT"],
+    // Daylight saving ends on 5 April 2026 at 3:00 am NZDT, so 2:30 am happens twice.
+    ["2026-04-04T13:30:00Z", "5 April 2026 at 2:30 am NZDT"],
+    ["2026-04-04T14:30:00Z", "5 April 2026 at 2:30 am NZST"],
+    // It starts on 27 September 2026 at 2:00 am NZST, which becomes 3:00 am NZDT.
+    ["2026-09-26T13:59:00Z", "27 September 2026 at 1:59 am NZST"],
+    ["2026-09-26T14:00:00Z", "27 September 2026 at 3:00 am NZDT"],
+  ])("gives a date and time of day in New Zealand, with its zone (%s)", (instant, expected) => {
     expect(dateTimeInNewZealand(new Date(instant))).toBe(expected);
   });
 
@@ -565,9 +571,14 @@ describe("shared helpers", () => {
     [60_000, "about 1 minute ago"],
     [10 * 60_000, "about 10 minutes ago"],
     [59 * 60_000, "about 59 minutes ago"],
+    [59.4 * 60_000, "about 59 minutes ago"],
+    // The unit is chosen after rounding: never "60 minutes" or "48 hours".
+    [59.5 * 60_000, "about 1 hour ago"],
     [60 * 60_000, "about 1 hour ago"],
     [3 * 60 * 60_000 + 20 * 60_000, "about 3 hours ago"],
     [47 * 60 * 60_000, "about 47 hours ago"],
+    [47.4 * 60 * 60_000, "about 47 hours ago"],
+    [47.5 * 60 * 60_000, "about 2 days ago"],
     [48 * 60 * 60_000, "about 2 days ago"],
     [6.6 * 24 * 60 * 60_000, "about 7 days ago"],
   ])("gives a rough age for %s ms", (ms, expected) => {
@@ -580,19 +591,22 @@ describe("the cache note", () => {
   const HOUR = 60 * 60_000;
 
   it("is absent when nothing came from a cache", () => {
-    const tracker = new FetchTracker();
+    const tracker = new FetchTracker(FETCHED);
     expect(cacheNotes(tracker, FETCHED)).toEqual([]);
-    tracker.record(FETCHED, false);
+    // Fetched during the call, even if a later step read it back from the cache.
+    tracker.record(FETCHED);
+    tracker.record(FETCHED + 1);
     expect(cacheNotes(tracker, FETCHED + HOUR)).toEqual([]);
   });
 
   it("gives the fetch time of the oldest cached part, its rough age, and how to ask again", () => {
-    const tracker = new FetchTracker();
-    tracker.record(FETCHED + 2 * HOUR, true);
-    tracker.record(FETCHED, true);
-    tracker.record(FETCHED + 3 * HOUR, false);
+    // The call starts three hours after the oldest part was fetched.
+    const tracker = new FetchTracker(FETCHED + 3 * HOUR);
+    tracker.record(FETCHED + 2 * HOUR);
+    tracker.record(FETCHED);
+    tracker.record(FETCHED + 3 * HOUR);
     expect(cacheNotes(tracker, FETCHED + 3 * HOUR)).toEqual([
-      "Some or all of this result came from this server's cache. The oldest part was fetched from PCO on 18 December 2026 at 4:10 pm NZ time (about 3 hours ago). To ask PCO again, repeat the call with refresh: true.",
+      "Some or all of this result came from this server's cache. The oldest part was fetched from PCO on 18 December 2026 at 4:10 pm NZDT (about 3 hours ago). To ask PCO again, repeat the call with refresh: true.",
     ]);
   });
 });
@@ -601,7 +615,7 @@ describe("cached results say when they were fetched, and refresh asks PCO again"
   const T0 = Date.parse("2026-12-18T03:10:00Z"); // 18 December 2026 at 4:10 pm NZ time
   const HOUR = 60 * 60_000;
   const cacheNote = (when: string, age: string): string =>
-    `Some or all of this result came from this server's cache. The oldest part was fetched from PCO on ${when} NZ time (${age}). To ask PCO again, repeat the call with refresh: true.`;
+    `Some or all of this result came from this server's cache. The oldest part was fetched from PCO on ${when} NZDT (${age}). To ask PCO again, repeat the call with refresh: true.`;
 
   it("search_legislation: no note from the network, a note from the cache, a new copy on refresh", async () => {
     const clock = testClock(T0);
@@ -855,145 +869,225 @@ describe("a version list that changes while it is read", () => {
   });
 });
 
-describe("version-list pages cached at different times", () => {
+describe("version-list pages of different ages", () => {
   const MINUTE = 60_000;
-  // 150 versions, one a day, newest first.
+  // One version a day, newest first.
   const day = (n: number): string => new Date(Date.UTC(2020, 0, 1 + n)).toISOString().slice(0, 10);
-  const history = (): string[] =>
-    Array.from({ length: 150 }, (_, i) => `${WORK}_en_${day(149 - i)}`);
+  const history = (count: number): string[] =>
+    Array.from({ length: count }, (_, i) => `${WORK}_en_${day(count - 1 - i)}`);
+  /** The date of the version at a place in the list (0 is the newest). */
+  const dateAt = (ids: readonly string[], place: number): string => String(ids[place]).slice(-10);
 
-  /** A client over a version list that can change, with a cache, on a clock the test sets. */
-  function setup(tick = 0) {
-    const state = { ids: history(), now: 0, calls: 0 };
+  /**
+   * A client over a version list that can change, on a clock the test sets. `calls` lists the
+   * pages requested from the API, in order. `tick` is how long each request takes on the clock.
+   */
+  function setup({ versions = 150, tick = 0, cache = true } = {}) {
+    const state = {
+      ids: history(versions),
+      now: 0,
+      calls: [] as number[],
+      /** Runs after the request with this number (1 is the first) has been answered. */
+      after: new Map<number, () => void>(),
+    };
     const fetchPages = ((input: URL) => {
-      state.calls += 1;
-      state.now += tick;
       const page = Number(input.searchParams.get("page"));
+      state.calls.push(page);
+      state.now += tick;
       const results = state.ids
         .slice((page - 1) * 100, page * 100)
         .map((version_id) => ({ work_id: WORK, version_id, title: "T", formats: [] }));
-      return Promise.resolve(
-        new Response(JSON.stringify({ results, page, per_page: 100, total: state.ids.length })),
-      );
+      const body = JSON.stringify({ results, page, per_page: 100, total: state.ids.length });
+      state.after.get(state.calls.length)?.();
+      return Promise.resolve(new Response(body));
     }) as unknown as typeof fetch;
+    const now = (): number => state.now;
     const client = new LegislationClient({
       apiKey: new Secret(TEST_KEY),
       timeoutMs: 1000,
-      cache: createResponseCache(() => state.now),
+      cache: cache ? createResponseCache(now) : undefined,
       fetch: fetchPages,
-      now: () => state.now,
+      now,
     });
-    return { state, client, d: { client, logger: silentLogger, today: () => "2020-06-30" } };
+    const d = { client, logger: silentLogger, today: () => "2030-01-01", now };
+    return { state, client, d };
   }
 
-  it("reads the list again when the pages it used were fetched more than a minute apart", async () => {
+  it("reads the cached page again when the pages used were fetched more than a minute apart", async () => {
     const { state, client, d } = setup();
     const hundredth = String(state.ids[99]);
+    const asAt = dateAt(state.ids, 99);
     // 0 min: someone lists page 2 on its own, which caches it.
     await client.listVersions({ work_id: WORK, sort: "desc", page: 2, per_page: 100 });
-    expect(state.calls).toBe(1);
     // A version is published and the oldest is deleted: every version moves down one place,
     // and the total stays 150, so the totals cannot show it.
     state.ids = [`${WORK}_en_2020-06-01`, ...state.ids.slice(0, -1)];
     // 10 min: page 1 comes from the API (the new list) and page 2 from the cache (the old one).
     // The hundredth version is on neither: it left page 1 and has not yet reached the old page 2.
     state.now = 10 * MINUTE;
-    const tracker = new FetchTracker();
-    const chosen = await selectVersion(
-      { work_id: WORK, as_at: hundredth.slice(-10) },
-      d,
-      signal,
-      tracker,
-    );
+    const tracker = new FetchTracker(state.now);
+    const chosen = await selectVersion({ work_id: WORK, as_at: asAt }, d, signal, tracker);
     expect(chosen.record.version_id).toBe(hundredth);
     expect(chosen.notes).toEqual([]);
-    // Page 1 from the API, then the 10-minute gap is noticed, then both pages from the API.
-    expect(state.calls).toBe(4);
-    // Only the second read was used, so nothing in the result came from the cache.
+    // Page 1 from the API; the 10-minute gap is noticed; then only the cached page is read
+    // again, because page 1 was fetched a moment ago.
+    expect(state.calls).toEqual([2, 1, 2]);
+    // Both pages used were fetched during this call, so nothing in the result is a cached part.
     expect(tracker.oldestCached).toBeUndefined();
 
     // Both pages are now cached at the same time, so the next call uses them as they are.
     state.now = 15 * MINUTE;
-    const again = new FetchTracker();
-    const cached = await selectVersion(
-      { work_id: WORK, as_at: hundredth.slice(-10) },
-      d,
-      signal,
-      again,
-    );
+    const again = new FetchTracker(state.now);
+    const cached = await selectVersion({ work_id: WORK, as_at: asAt }, d, signal, again);
     expect(cached.record.version_id).toBe(hundredth);
-    expect(state.calls).toBe(4);
+    expect(state.calls).toEqual([2, 1, 2]);
     expect(again.oldestCached).toBe(10 * MINUTE);
   });
 
-  it("accepts pages fetched up to a minute apart, and not a millisecond more", async () => {
+  it("accepts a cached page fetched up to a minute before the rest, and not a millisecond more", async () => {
     for (const [gap, calls] of [
-      [MINUTE, 2],
-      [MINUTE + 1, 4],
+      [MINUTE, [2, 1]],
+      [MINUTE + 1, [2, 1, 2]],
     ] as const) {
       const { state, client, d } = setup();
       await client.listVersions({ work_id: WORK, sort: "desc", page: 2, per_page: 100 });
       state.now = gap;
       await selectVersion({ work_id: WORK, as_at: "2020-01-01" }, d, signal);
-      expect(state.calls, String(gap)).toBe(calls);
+      expect(state.calls, String(gap)).toEqual(calls);
     }
   });
 
-  it("still catches cached pages whose totals differ", async () => {
+  it("reads the cached page again when its total differs from a live page's", async () => {
     const { state, client, d } = setup();
     const hundredth = String(state.ids[99]);
     await client.listVersions({ work_id: WORK, sort: "desc", page: 2, per_page: 100 });
     // A version is published 30 seconds later: the total goes from 150 to 151.
     state.ids = [`${WORK}_en_2020-06-01`, ...state.ids];
     state.now = 30_000;
-    const chosen = await selectVersion({ work_id: WORK, as_at: hundredth.slice(-10) }, d, signal);
+    const chosen = await selectVersion({ work_id: WORK, as_at: dateAt(state.ids, 100) }, d, signal);
     expect(chosen.record.version_id).toBe(hundredth);
     expect(chosen.notes).toEqual([]);
-    expect(state.calls).toBe(4);
+    expect(state.calls).toEqual([2, 1, 2]);
   });
 
-  it("does not judge a live read by how long it took", async () => {
-    // Every request takes two minutes on this clock.
-    const { state, d } = setup(2 * MINUTE);
+  it("reads every page again when pages it fetched itself disagree, even with a cache", async () => {
+    // The clock does not move, so only the reason for the second read decides what it fetches.
+    const { state, d } = setup();
+    const hundredth = String(state.ids[99]);
+    const asAt = dateAt(state.ids, 99);
+    // A version is published between the requests for page 1 and page 2.
+    state.after.set(1, () => {
+      state.ids = [`${WORK}_en_2020-06-01`, ...state.ids];
+    });
+    const chosen = await selectVersion({ work_id: WORK, as_at: asAt }, d, signal);
+    expect(chosen.record.version_id).toBe(hundredth);
+    expect(chosen.notes).toEqual([]);
+    // Page 1 said 150 and page 2 said 151: neither is trusted, so both are fetched again.
+    expect(state.calls).toEqual([1, 2, 1, 2]);
+  });
+
+  it("a stepwise lookup further back costs no more requests than with the cache off", async () => {
+    const run = async (cache: boolean): Promise<number[]> => {
+      const { state, d } = setup({ versions: 250, cache });
+      const lookup = async (place: number): Promise<void> => {
+        const chosen = await selectVersion(
+          { work_id: WORK, as_at: dateAt(state.ids, place) },
+          d,
+          signal,
+        );
+        expect(chosen.record.version_id).toBe(state.ids[place]);
+        expect(chosen.notes).toEqual([]);
+      };
+      await lookup(0); // 0 min: the latest version, on page 1
+      state.now = 5 * MINUTE;
+      await lookup(150); // 5 min: a version on page 2
+      state.now = 10 * MINUTE;
+      await lookup(220); // 10 min: a version on page 3
+      return state.calls;
+    };
+    // With the cache: each step fetches its new page, then reads again only the older pages.
+    expect(await run(true)).toEqual([1, 2, 1, 3, 1, 2]);
+    expect(await run(false)).toEqual([1, 1, 2, 1, 2, 3]);
+  });
+
+  it("then answers the same lookups from the cache", async () => {
+    const { state, d } = setup({ versions: 250 });
+    state.now = 10 * MINUTE;
+    await selectVersion({ work_id: WORK, as_at: dateAt(state.ids, 220) }, d, signal);
+    expect(state.calls).toEqual([1, 2, 3]);
+    state.now = 20 * MINUTE;
+    for (const place of [0, 150, 220]) {
+      const chosen = await selectVersion(
+        { work_id: WORK, as_at: dateAt(state.ids, place) },
+        d,
+        signal,
+      );
+      expect(chosen.record.version_id).toBe(state.ids[place]);
+    }
+    expect(state.calls).toEqual([1, 2, 3]);
+  });
+
+  it.each([
+    ["with the cache off", false, false],
+    ["with an empty cache", true, false],
+    ["with refresh", true, true],
+  ])("does not judge a live read by how long it took, %s", async (_name, cache, refresh) => {
+    // Four pages, and every request takes 21 seconds on this clock: 63 seconds first to last.
+    const { state, d } = setup({ versions: 350, tick: 21_000, cache });
     const chosen = await selectVersion(
-      { work_id: WORK, as_at: "2020-01-01", refresh: true },
+      { work_id: WORK, as_at: dateAt(state.ids, 320), refresh },
       d,
       signal,
     );
-    expect(chosen.record.version_id).toBe(`${WORK}_en_2020-01-01`);
+    expect(chosen.record.version_id).toBe(state.ids[320]);
     expect(chosen.notes).toEqual([]);
-    // A refresh asks the API for each page once: it is not read a second time.
-    expect(state.calls).toBe(2);
-
-    // An ordinary read that slow is read again from the API, and that second read is trusted.
-    const slow = setup(2 * MINUTE);
-    const ordinary = await selectVersion({ work_id: WORK, as_at: "2020-01-01" }, slow.d, signal);
-    expect(ordinary.notes).toEqual([]);
-    expect(slow.state.calls).toBe(4);
+    expect(state.calls).toEqual([1, 2, 3, 4]);
   });
 
-  it("a refresh whose pages disagree says so without reading a second time", async () => {
+  it("reads again, once, pages that were cached more than a minute apart by a slow read", async () => {
+    const { state, d } = setup({ versions: 350, tick: 21_000 });
+    const asAt = dateAt(state.ids, 320);
+    await selectVersion({ work_id: WORK, as_at: asAt }, d, signal);
+    expect(state.calls).toEqual([1, 2, 3, 4]);
+    // An hour later the four cached pages are 63 seconds apart in age, so they are not trusted
+    // as one list: each is fetched again, which is what the lookup costs with the cache off.
+    state.now += 60 * MINUTE;
+    const chosen = await selectVersion({ work_id: WORK, as_at: asAt }, d, signal);
+    expect(chosen.record.version_id).toBe(state.ids[320]);
+    expect(chosen.notes).toEqual([]);
+    expect(state.calls).toEqual([1, 2, 3, 4, 1, 2, 3, 4]);
+  });
+
+  it("judges the second read by its totals only, however long the two reads took", async () => {
+    // Every request takes 61 seconds on this clock.
+    const { state, client, d } = setup({ versions: 250, tick: 61_000 });
+    await client.listVersions({ work_id: WORK, sort: "desc", page: 3, per_page: 100 });
+    state.now = 10 * MINUTE;
+    // First read: pages 1 and 2 from the API, then the cached page 3, which is 10 minutes
+    // older. Second read: pages 1 and 2 are reused and page 3 is fetched, 122 seconds after
+    // page 1 was. All three were fetched for this lookup, so they are trusted as one list.
+    const chosen = await selectVersion({ work_id: WORK, as_at: dateAt(state.ids, 220) }, d, signal);
+    expect(chosen.record.version_id).toBe(state.ids[220]);
+    expect(chosen.notes).toEqual([]);
+    expect(state.calls).toEqual([3, 1, 2, 3]);
+  });
+
+  it("a refresh whose pages disagree is read again, like any other read", async () => {
+    const hundred = Array.from({ length: 100 }, () => "2030-01-01");
     const { deps: d, fake } = deps([
-      json(
-        versionsPage(
-          WORK,
-          Array.from({ length: 100 }, () => "2030-01-01"),
-          150,
-          1,
-        ),
-      ),
+      json(versionsPage(WORK, hundred, 150, 1)),
       json(versionsPage(WORK, ["2011-04-17"], 151, 2)),
+      json(versionsPage(WORK, hundred, 151, 1)),
+      json(versionsPage(WORK, ["2011-04-19", "2011-04-17"], 151, 2)),
     ]);
     const out = await getLegislation.run(
       { work_id: WORK, as_at: "2011-04-19", refresh: true },
       d,
       signal,
     );
-    expect(out.version_id).toBe(`${WORK}_en_2011-04-17`);
-    expect(out.notes.join(" ")).toContain(
-      `The version list of ${WORK} changed while it was being read, so this may be out of date. Try again in a minute.`,
-    );
-    expect(fake.calls).toHaveLength(2);
+    expect(out.version_id).toBe(`${WORK}_en_2011-04-19`);
+    expect(out.notes.join(" ")).not.toContain("changed while it was being read");
+    expect(fake.calls).toHaveLength(4);
   });
 });
 

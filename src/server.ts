@@ -38,22 +38,26 @@ export const TOOLS = [
   getApiQuota,
 ] as const;
 
-const HOUR_MS = 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
 
-/** A count to at most two decimal places, and never shown as 0. */
-const rounded = (value: number): number => Math.max(0.01, Math.round(value * 100) / 100);
+/** A count to at most two decimal places. */
+const rounded = (value: number): number => Math.round(value * 100) / 100;
 
 /**
- * A cache lifetime in the unit that reads best: whole days from two days up ("7 days"),
- * minutes under an hour ("15 minutes"), otherwise hours ("24 hours", "1 hour", "1.5 hours").
+ * How long a result is kept, in the unit that reads best: "less than a minute", minutes under
+ * an hour ("up to 15 minutes"), whole days ("up to 1 day", "up to 7 days"), otherwise hours
+ * ("up to 1 hour", "up to 36 hours", "up to 1.5 hours"). The unit is chosen after rounding, so
+ * it never reads "60 minutes" or "24 hours".
  *
  * @internal Exported for tests.
  */
 export function describeLifetime(ms: number): string {
-  const hours = ms / HOUR_MS;
-  if (hours >= 48 && Number.isInteger(hours / 24)) return countOf(hours / 24, "day");
-  if (hours < 1) return countOf(rounded(hours * 60), "minute");
-  return countOf(rounded(hours), "hour");
+  if (ms < MINUTE_MS) return "less than a minute";
+  const minutes = rounded(ms / MINUTE_MS);
+  if (minutes < 60) return `up to ${countOf(minutes, "minute")}`;
+  const hours = rounded(ms / HOUR_MS);
+  return `up to ${hours % 24 === 0 ? countOf(hours / 24, "day") : countOf(hours, "hour")}`;
 }
 
 /**
@@ -71,7 +75,7 @@ export function serverInstructions(lifetimes: CacheLifetimes | undefined): strin
     ...(lifetimes === undefined
       ? []
       : [
-          `Results can be behind the live API, because this server keeps them in memory: searches, version lists and version details for up to ${describeLifetime(lifetimes.currentMs)}, and provision text for up to ${describeLifetime(lifetimes.textMs)}. A result that used a kept copy says when it was fetched, in its notes. If it matters whether something was published recently, repeat the call with refresh: true to ask PCO again, or tell the user to check legislation.govt.nz.`,
+          `Results can be behind the live API, because this server keeps them in memory: searches, version lists and version details for ${describeLifetime(lifetimes.currentMs)}, and provision text for ${describeLifetime(lifetimes.textMs)}. A result that used a kept copy says when it was fetched, in its notes. If it matters whether something was published recently, repeat the call with refresh: true to ask PCO again, or tell the user to check legislation.govt.nz.`,
         ]),
   ].join("\n");
 }

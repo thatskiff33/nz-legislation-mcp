@@ -41,7 +41,7 @@ describe("server", () => {
 
   it("tells the model how far results can lag the live API, and what to do about it", () => {
     expect(SERVER_INSTRUCTIONS.split("\n").at(-1)).toBe(
-      "Results can be behind the live API, because this server keeps them in memory: searches, version lists and version details for up to 24 hours, and provision text for up to 7 days. A result that used a kept copy says when it was fetched, in its notes. If it matters whether something was published recently, repeat the call with refresh: true to ask PCO again, or tell the user to check legislation.govt.nz.",
+      "Results can be behind the live API, because this server keeps them in memory: searches, version lists and version details for up to 1 day, and provision text for up to 7 days. A result that used a kept copy says when it was fetched, in its notes. If it matters whether something was published recently, repeat the call with refresh: true to ask PCO again, or tell the user to check legislation.govt.nz.",
     );
   });
 
@@ -53,9 +53,15 @@ describe("server", () => {
     expect(sent).toContain(
       "searches, version lists and version details for up to 1 hour, and provision text for up to 3 days.",
     );
-    expect(sent).not.toContain("24 hours");
+    expect(sent).not.toContain("1 day,");
     expect(sent).not.toContain("7 days");
     expect(sent).toBe(serverInstructions(cacheLifetimes({ current: 1, text: 72 })));
+  });
+
+  it("says a lifetime under a minute in words that read as a sentence", () => {
+    expect(serverInstructions(cacheLifetimes({ current: 0.01, text: 0.01 }))).toContain(
+      "searches, version lists and version details for less than a minute, and provision text for less than a minute.",
+    );
   });
 
   it("says nothing about kept results when the cache is off", async () => {
@@ -70,21 +76,31 @@ describe("server", () => {
   });
 
   it.each([
-    [24, "24 hours"],
-    [168, "7 days"],
-    [1, "1 hour"],
-    [1.5, "1.5 hours"],
-    [36, "36 hours"],
-    [47, "47 hours"],
-    [48, "2 days"],
-    [50, "50 hours"],
-    [8760, "365 days"],
-    [0.25, "15 minutes"],
-    [0.5, "30 minutes"],
-    [1 / 60, "1 minute"],
-    [1 / 3, "20 minutes"],
-    [2.345, "2.35 hours"],
-    [0.000001, "0.01 minutes"],
+    [24, "up to 1 day"],
+    [168, "up to 7 days"],
+    [1, "up to 1 hour"],
+    [1.5, "up to 1.5 hours"],
+    [23, "up to 23 hours"],
+    [36, "up to 36 hours"],
+    [47, "up to 47 hours"],
+    [48, "up to 2 days"],
+    [50, "up to 50 hours"],
+    [8760, "up to 365 days"],
+    [0.25, "up to 15 minutes"],
+    [0.5, "up to 30 minutes"],
+    [1 / 60, "up to 1 minute"],
+    [1 / 3, "up to 20 minutes"],
+    [2.345, "up to 2.35 hours"],
+    [0.9, "up to 54 minutes"],
+    // The unit is chosen after rounding: never "60 minutes" or "24 hours".
+    [0.9999, "up to 59.99 minutes"],
+    [0.99999, "up to 1 hour"],
+    [23.99, "up to 23.99 hours"],
+    [23.999, "up to 1 day"],
+    [47.999, "up to 2 days"],
+    // Anything under a minute is not given a figure.
+    [0.99 / 60, "less than a minute"],
+    [0.000001, "less than a minute"],
   ])("describes a lifetime of %s hours as %s", (hours, text) => {
     expect(describeLifetime(cacheLifetimes({ current: hours, text: 1 }).currentMs)).toBe(text);
   });

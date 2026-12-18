@@ -892,8 +892,8 @@ describe("the rendered-text cache", () => {
       expect(cache.weight).toBeLessThanOrEqual(TEXT_CACHE_MAX_CHARS);
     }
     expect(cache.size).toBe(15);
-    expect(cache.get("39")).toBeDefined();
-    expect(cache.get("0")).toBeUndefined();
+    expect(cache.read("39")).toBeDefined();
+    expect(cache.read("0")).toBeUndefined();
   });
 
   it("keeps at most 50 renderings, dropping the least recently used", () => {
@@ -901,9 +901,9 @@ describe("the rendered-text cache", () => {
     const rendering = { title: "T", matches: [], found: null, text: "x", outline: [] };
     for (let i = 0; i <= 50; i += 1) cache.set(String(i), rendering, 60_000);
     expect(cache.size).toBe(50);
-    expect(cache.get("0")).toBeUndefined();
-    expect(cache.get("1")).toBeDefined();
-    expect(cache.get("50")).toBeDefined();
+    expect(cache.read("0")).toBeUndefined();
+    expect(cache.read("1")).toBeDefined();
+    expect(cache.read("50")).toBeDefined();
   });
 
   it("uses the clock it is given", () => {
@@ -917,10 +917,10 @@ describe("the rendered-text cache", () => {
 });
 
 describe("cached text says when it was fetched, and refresh replaces it", () => {
-  const T0 = Date.parse("2026-12-18T03:10:00Z"); // 18 December 2026 at 4:10 pm NZ time
+  const T0 = Date.parse("2026-12-18T03:10:00Z"); // 18 December 2026 at 4:10 pm NZDT
   const HOUR = 60 * 60_000;
   const cacheNote = (when: string, age: string): string =>
-    `Some or all of this result came from this server's cache. The oldest part was fetched from PCO on ${when} NZ time (${age}). To ask PCO again, repeat the call with refresh: true.`;
+    `Some or all of this result came from this server's cache. The oldest part was fetched from PCO on ${when} NZDT (${age}). To ask PCO again, repeat the call with refresh: true.`;
   const changed = WAITANGI.replace("This Act shall bind the Crown.", "This Act binds the Crown.");
   const section = (label: string, more: object = {}) => ({
     version_id: V2014,
@@ -1064,6 +1064,7 @@ describe("cached text says when it was fetched, and refresh replaces it", () => 
     );
     await getProvisionText.run(section("2"), d, signal);
     documents[V2014] = later;
+    clock.at(T0 + 1);
     // The refresh cannot be kept (not found, or part-read): its outcome is its own business.
     await getProvisionText.run(section("2", { refresh: true }), d, signal).catch(() => undefined);
     expect(downloads()).toBe(2);
@@ -1074,51 +1075,187 @@ describe("cached text says when it was fetched, and refresh replaces it", () => 
     expect(downloads()).toBe(3);
   });
 
-  it("compare_versions: notes cached lookups, and refresh asks again on both sides", async () => {
+  it("a refresh uses nothing fetched before the call started, to the millisecond", async () => {
     const clock = testClock(T0);
-    const page = json(versionsPage(WORK, ["2014-01-01", "2007-09-18"]));
     const {
       deps: d,
       fake,
       downloads,
-    } = cachedDeps(
-      [
-        page,
-        versionRecord(V2014),
-        page,
-        versionRecord(V2014),
-        versionRecord(V2007),
-        versionRecord(V2007),
-        page,
-      ],
-      clock.now,
-      { [V2007]: changed, [V2014]: WAITANGI },
-    );
-    const byDate = { work_id: WORK, section: "2", from_as_at: "2008-01-01", to_version_id: V2014 };
-    const live = await compareVersions.run(byDate, d, signal);
-    expect(live.notes.join(" ")).not.toContain("cache");
-    expect([fake.calls.length, downloads()]).toEqual([2, 2]);
-
-    clock.at(T0 + 5 * HOUR);
-    const cached = await compareVersions.run(byDate, d, signal);
-    expect(compareVersions.outputSchema.parse(cached)).toEqual(cached);
-    expect(cached.diff).toBe(live.diff);
-    expect(cached.notes.at(-1)).toBe(cacheNote("18 December 2026 at 4:10 pm", "about 5 hours ago"));
-    expect(cached.notes.filter((note) => note.includes("cache"))).toHaveLength(1);
-    // The lookups came from the cache; the XML of each side is always read again.
-    expect([fake.calls.length, downloads()]).toEqual([2, 4]);
-
-    const refreshed = await compareVersions.run({ ...byDate, refresh: true }, d, signal);
+    } = cachedDeps([versionRecord(V2014), versionRecord(V2014)], clock.now, { [V2014]: WAITANGI });
+    await getProvisionText.run(section("2"), d, signal);
+    // Copies stored in the same millisecond as the call started are not older than it.
+    await getProvisionText.run(section("2", { refresh: true }), d, signal);
+    expect([fake.calls.length, downloads()]).toEqual([1, 1]);
+    // A millisecond later they are, and both are read again.
+    clock.at(T0 + 1);
+    const refreshed = await getProvisionText.run(section("2", { refresh: true }), d, signal);
     expect(refreshed.notes.join(" ")).not.toContain("cache");
-    expect(fake.calls).toHaveLength(4);
+    expect([fake.calls.length, downloads()]).toEqual([2, 2]);
+  });
 
-    // The other way of naming each side: "from" by version_id, "to" by date.
-    const byId = { work_id: WORK, section: "2", from_version_id: V2007, to_as_at: "2020-01-01" };
-    await compareVersions.run(byId, d, signal);
-    expect(fake.calls).toHaveLength(5);
-    const again = await compareVersions.run({ ...byId, refresh: true }, d, signal);
-    expect(again.notes.join(" ")).not.toContain("cache");
-    expect(fake.calls).toHaveLength(7);
+  it("says a refreshed later page comes from a fresh copy, which may not match the earlier page", async () => {
+    const LONG = WAITANGI.replace("Observance of Waitangi Day", `Observance ${"x".repeat(3000)}`);
+    const FRESH_PAGE =
+      "This page was read from a fresh copy of the provision (refresh: true), which may not be the copy the earlier page came from. If total_chars differs from the earlier page, the text has changed: start again from offset 0.";
+    const clock = testClock(T0);
+    const documents = { [V2014]: LONG };
+    const { deps: d, downloads } = cachedDeps(
+      Array.from({ length: 2 }, () => versionRecord(V2014)),
+      clock.now,
+      documents,
+    );
+    const page = (more: object) => section("4", { max_chars: 1000, ...more });
+    // A refreshed first page has nothing earlier to disagree with.
+    const first = await getProvisionText.run(page({ refresh: true }), d, signal);
+    expect(first.notes.join(" ")).not.toContain("fresh copy");
+    // Nor does a later page that was not refreshed: it is cut from the same kept copy.
+    clock.at(T0 + HOUR);
+    const kept = await getProvisionText.run(page({ offset: 1000 }), d, signal);
+    expect(kept.notes).not.toContain(FRESH_PAGE);
+    expect(kept.total_chars).toBe(first.total_chars);
+    expect(downloads()).toBe(1);
+
+    // PCO corrects the version in place; a later page is then asked for with refresh.
+    documents[V2014] = LONG.replace("x".repeat(3000), "x".repeat(2000));
+    const later = await getProvisionText.run(page({ offset: 1000, refresh: true }), d, signal);
+    expect(getProvisionText.outputSchema.parse(later)).toEqual(later);
+    expect(later.notes).toContain(FRESH_PAGE);
+    expect(later.notes.join(" ")).not.toContain("server's cache");
+    expect(later.total_chars).toBe(first.total_chars - 1000);
+    expect(downloads()).toBe(2);
+    // The note is about the refresh, so refresh: false at a later offset does not carry it.
+    const plain = await getProvisionText.run(page({ offset: 1000, refresh: false }), d, signal);
+    expect(plain.notes).not.toContain(FRESH_PAGE);
+  });
+
+  describe("compare_versions", () => {
+    const page = () => json(versionsPage(WORK, ["2014-01-01", "2007-09-18"]));
+    const documents = { [V2007]: changed, [V2014]: WAITANGI };
+    const byDate = {
+      work_id: WORK,
+      section: "2",
+      from_as_at: "2008-01-01",
+      to_as_at: "2020-01-01",
+    };
+    const byId = { work_id: WORK, section: "2", from_version_id: V2007, to_version_id: V2014 };
+
+    it("both sides by date on a cold cache: one list request, and no cache note", async () => {
+      const clock = testClock(T0);
+      const { deps: d, fake, downloads } = cachedDeps([page()], clock.now, documents);
+      const out = await compareVersions.run(byDate, d, signal);
+      expect([out.from.version_id, out.to.version_id]).toEqual([V2007, V2014]);
+      // The "to" side read back the page the "from" side had just fetched: that page was
+      // fetched during this call, so it is not a cached part of the result.
+      expect(out.notes.join(" ")).not.toContain("cache");
+      expect([fake.calls.length, downloads()]).toEqual([1, 2]);
+    });
+
+    it("the same when the clock moves between the two sides", async () => {
+      // The clock moves on before the "to" side starts, so its list read begins after the page
+      // was stored. The page was still fetched during this call.
+      let time = T0;
+      const { deps, fake } = cachedDeps([page()], () => time, documents);
+      const d = {
+        ...deps,
+        today: () => {
+          time += 1000;
+          return "2026-11-02";
+        },
+      };
+      const out = await compareVersions.run(
+        { work_id: WORK, section: "2", from_as_at: "2008-01-01" },
+        d,
+        signal,
+      );
+      expect(out.to.version_id).toBe(V2014);
+      expect(out.notes.join(" ")).not.toContain("cache");
+      expect(fake.calls).toHaveLength(1);
+    });
+
+    it("both sides by date with refresh: each list page is asked for once per call", async () => {
+      const clock = testClock(T0);
+      const { deps: d, fake } = cachedDeps([page(), page(), page()], clock.now, documents);
+      // On a cold cache a refresh costs what an ordinary call costs.
+      const cold = await compareVersions.run({ ...byDate, refresh: true }, d, signal);
+      expect(cold.notes.join(" ")).not.toContain("cache");
+      expect(fake.calls).toHaveLength(1);
+
+      // On a warm cache it asks PCO again, once: the "to" side uses what "from" just fetched.
+      clock.at(T0 + 5 * HOUR);
+      const warm = await compareVersions.run({ ...byDate, refresh: true }, d, signal);
+      expect(warm.notes.join(" ")).not.toContain("cache");
+      expect(fake.calls).toHaveLength(2);
+
+      // Without refresh the copy from 9:10 pm is used, and the note says so.
+      clock.at(T0 + 6 * HOUR);
+      const cached = await compareVersions.run(byDate, d, signal);
+      expect(compareVersions.outputSchema.parse(cached)).toEqual(cached);
+      expect(cached.diff).toBe(cold.diff);
+      expect(cached.notes.at(-1)).toBe(
+        cacheNote("18 December 2026 at 9:10 pm", "about 1 hour ago"),
+      );
+      expect(cached.notes.filter((note) => note.includes("cache"))).toHaveLength(1);
+      expect(fake.calls).toHaveLength(2);
+    });
+
+    it.each([
+      ["from", V2007, V2014],
+      ["to", V2014, V2007],
+    ])(
+      "a warm cache whose sides were fetched at different times: the note gives the older, here the %s side",
+      async (_side, older, newer) => {
+        const clock = testClock(T0);
+        const {
+          deps: d,
+          fake,
+          downloads,
+        } = cachedDeps(
+          [versionRecord(older), versionRecord(newer), versionRecord(V2007), versionRecord(V2014)],
+          clock.now,
+          documents,
+        );
+        // 4:10 pm: one side's record is fetched. 6:10 pm: the other's.
+        await d.client.getVersion(older);
+        clock.at(T0 + 2 * HOUR);
+        await d.client.getVersion(newer);
+
+        clock.at(T0 + 5 * HOUR);
+        const out = await compareVersions.run(byId, d, signal);
+        expect(out.notes.at(-1)).toBe(
+          cacheNote("18 December 2026 at 4:10 pm", "about 5 hours ago"),
+        );
+        expect(out.notes.filter((note) => note.includes("cache"))).toHaveLength(1);
+        // The lookups came from the cache; the XML of each side is always read again.
+        expect([fake.calls.length, downloads()]).toEqual([2, 2]);
+
+        // A refresh asks for both records again, and then nothing is a cached part.
+        const refreshed = await compareVersions.run({ ...byId, refresh: true }, d, signal);
+        expect(refreshed.notes.join(" ")).not.toContain("cache");
+        expect(fake.calls).toHaveLength(4);
+      },
+    );
+
+    it("one side by date and the other by version_id, either way round, with refresh", async () => {
+      const clock = testClock(T0);
+      const { deps: d, fake } = cachedDeps(
+        [page(), versionRecord(V2014), page(), versionRecord(V2014), versionRecord(V2007), page()],
+        clock.now,
+        documents,
+      );
+      const mixed = { work_id: WORK, section: "2", from_as_at: "2008-01-01", to_version_id: V2014 };
+      await compareVersions.run(mixed, d, signal);
+      expect(fake.calls).toHaveLength(2);
+      clock.at(T0 + HOUR);
+      const refreshed = await compareVersions.run({ ...mixed, refresh: true }, d, signal);
+      expect(refreshed.notes.join(" ")).not.toContain("cache");
+      expect(fake.calls).toHaveLength(4);
+
+      clock.at(T0 + 2 * HOUR);
+      const other = { work_id: WORK, section: "2", from_version_id: V2007, to_as_at: "2020-01-01" };
+      const again = await compareVersions.run({ ...other, refresh: true }, d, signal);
+      expect(again.notes.join(" ")).not.toContain("cache");
+      expect(fake.calls).toHaveLength(6);
+    });
   });
 
   it("get_table_of_contents: notes a cached lookup, and refresh asks again", async () => {
@@ -1140,5 +1277,12 @@ describe("cached text says when it was fetched, and refresh replaces it", () => 
     const refreshed = await getTableOfContents.run({ version_id: V2014, refresh: true }, d, signal);
     expect(refreshed.notes).toEqual([]);
     expect([fake.calls.length, downloads()]).toEqual([2, 3]);
+
+    // By date: the list page is fetched during the call, so it is not a cached part.
+    const live2 = cachedDeps([json(versionsPage(WORK, ["2014-01-01"]))], clock.now, {
+      [V2014]: WAITANGI,
+    });
+    const byDate = await getTableOfContents.run({ work_id: WORK }, live2.deps, signal);
+    expect(byDate.notes.join(" ")).not.toContain("cache");
   });
 });

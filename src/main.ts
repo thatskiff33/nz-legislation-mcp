@@ -62,7 +62,7 @@ export function buildDeps(env: MainIo["env"], stderr: MainIo["stderr"]): ToolDep
     server: SERVER_NAME,
     version: VERSION,
     cache: config.cache,
-    // The lifetimes have no effect when the cache is off, so they are not logged then.
+    // The lifetimes are not used when the cache is off, so they are not logged then.
     ...(memory ? { cacheHours: config.cacheHours, cacheTextHours: config.cacheTextHours } : {}),
   });
   return {

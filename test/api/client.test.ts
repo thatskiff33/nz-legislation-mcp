@@ -661,18 +661,24 @@ describe("coalescing and caching", () => {
       cache: new MemoryCache(10, clock),
       now: clock,
     });
-    const live = new FetchTracker();
+    const live = new FetchTracker(now);
     await c.getVersion(VERSION_ID, { tracker: live });
     // A live read is not a cached one.
     expect([live.oldestCached, live.spreadMs]).toEqual([undefined, 0]);
 
+    // Work that starts a minute later reads the copy stored at 1000: a cached one.
     now = 61_000;
-    const later = new FetchTracker();
+    const later = new FetchTracker(now);
     await c.getVersion(VERSION_ID, { tracker: later });
     expect(later.oldestCached).toBe(1000);
     // The live read was recorded at the time it arrived: the two are 0 ms apart.
     later.absorb(live);
     expect(later.spreadMs).toBe(0);
+
+    // Work that started before that copy was fetched reads it back: not a cached one.
+    const earlier = new FetchTracker(1000);
+    await c.getVersion(VERSION_ID, { tracker: earlier });
+    expect(earlier.oldestCached).toBeUndefined();
     expect(fake.calls).toHaveLength(1);
   });
 
@@ -680,29 +686,44 @@ describe("coalescing and caching", () => {
     // The clock moves on every reading, so two separate readings would differ.
     let now = 5000;
     const { c, fake } = client([json(fixture("version-latest"))], { now: () => (now += 1000) });
-    const [first, second] = [new FetchTracker(), new FetchTracker()];
+    // Trackers that count everything as cached, so each reports the fetch time it was given.
+    const [first, second] = [new FetchTracker(Infinity), new FetchTracker(Infinity)];
     await Promise.all([
       c.getVersion(VERSION_ID, { tracker: first }),
       c.getVersion(VERSION_ID, { tracker: second }),
     ]);
-    first.absorb(second);
-    expect([first.oldestCached, first.spreadMs]).toEqual([undefined, 0]);
+    expect(first.oldestCached).toBeGreaterThan(5000);
+    expect(second.oldestCached).toBe(first.oldestCached);
     expect(fake.calls).toHaveLength(1);
   });
 
-  it("asks the API again for a fresh read, and keeps the fresh result", async () => {
+  it("uses a cached copy only if it is not older than asked, and keeps the new one", async () => {
+    let now = 1000;
+    const clock = (): number => now;
     const list = fixture("work-versions-page1") as { total: number };
-    const newer = { ...list, total: list.total + 1 };
-    const { c, fake } = client([json(list), json(newer)], { cache: new MemoryCache(10) });
+    const [second, third] = [list.total + 1, list.total + 2];
+    const { c, fake } = client(
+      [json(list), json({ ...list, total: second }), json({ ...list, total: third })],
+      { cache: new MemoryCache(10, clock), now: clock },
+    );
     const work = { work_id: "act_public_2007_97" };
     await c.listVersions(work);
+    now = 2000;
+    // Stored at 1000: new enough for a reader that accepts 1000, or any age.
+    expect((await c.listVersions(work, { notOlderThan: 1000 })).total).toBe(list.total);
     expect((await c.listVersions(work)).total).toBe(list.total);
     expect(fake.calls).toHaveLength(1);
-    expect((await c.listVersions(work, { fresh: true })).total).toBe(newer.total);
+    // Too old for a reader that wants 1001 or later: the API is asked.
+    expect((await c.listVersions(work, { notOlderThan: 1001 })).total).toBe(second);
     expect(fake.calls).toHaveLength(2);
-    // The fresh copy replaced the cached one.
-    expect((await c.listVersions(work)).total).toBe(newer.total);
+    // The new copy, stored at 2000, replaced the old one.
+    now = 3000;
+    expect((await c.listVersions(work)).total).toBe(second);
+    expect((await c.listVersions(work, { notOlderThan: 2000 })).total).toBe(second);
     expect(fake.calls).toHaveLength(2);
+    // Infinity always asks the API.
+    expect((await c.listVersions(work, { notOlderThan: Infinity })).total).toBe(third);
+    expect(fake.calls).toHaveLength(3);
   });
 
   it("drops the cached copy when a fresh read finds the API no longer has it", async () => {
@@ -711,7 +732,7 @@ describe("coalescing and caching", () => {
       cache: new MemoryCache(10),
     });
     await c.getVersion(VERSION_ID);
-    await expectApiError(c.getVersion(VERSION_ID, { fresh: true }), "not_found");
+    await expectApiError(c.getVersion(VERSION_ID, { notOlderThan: Infinity }), "not_found");
     // The copy from before the 404 is gone, so the next ordinary read asks the API.
     await c.getVersion(VERSION_ID);
     expect(fake.calls).toHaveLength(3);
@@ -722,7 +743,7 @@ describe("coalescing and caching", () => {
       cache: new MemoryCache(10),
     });
     const first = await c.getVersion(VERSION_ID);
-    await expectApiError(c.getVersion(VERSION_ID, { fresh: true }), "upstream_error");
+    await expectApiError(c.getVersion(VERSION_ID, { notOlderThan: Infinity }), "upstream_error");
     expect(await c.getVersion(VERSION_ID)).toBe(first);
     expect(fake.calls).toHaveLength(2);
   });

@@ -67,8 +67,9 @@ interface Rendered {
 /**
  * Reads (or, unless the cache is off, reuses) the rendered provision, so paging
  * through a long provision does not download the whole document again for every page.
- * With `args.refresh` the cached rendering is not read, and the new one replaces it. The
- * tracker records when the rendering used was made: now, or when the cached one was stored.
+ * With `args.refresh` a rendering cached before this tool call started is not used, and the
+ * new one replaces it. The tracker records when the rendering used was made: now, or when the
+ * cached one was stored.
  */
 async function readCached(
   deps: ToolDeps,
@@ -93,9 +94,9 @@ async function readCached(
     args.include_history === true,
   ]);
   const refresh = args.refresh === true;
-  const cached = refresh ? undefined : deps.textCache?.read(key);
+  const cached = deps.textCache?.read(key, refresh ? tracker.startedAt : undefined);
   if (cached !== undefined) {
-    tracker.record(cached.storedAt, true);
+    tracker.record(cached.storedAt);
     return cached.value as Rendered;
   }
   const doc = await readLegislation(deps.xml(versionId, signal), {
@@ -113,7 +114,7 @@ async function readCached(
     doc.found === null
       ? doc
       : { ...doc, outline: [], matches: doc.matches.map((m) => ({ entry: m.entry, text: "" })) };
-  tracker.record(deps.now(), false);
+  tracker.record(deps.now());
   // A provision that was not found is not kept, and nor is a read that failed part-way: it may
   // have missed a later, live provision with the same label.
   if (doc.found !== null && !doc.incomplete) {
@@ -207,7 +208,7 @@ export const getProvisionText = defineTool({
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, deps, signal) {
-    const tracker = new FetchTracker();
+    const tracker = new FetchTracker(deps.now());
     const selected = await selectVersion(args, deps, signal, tracker);
     const { record } = selected;
     const doc = await readCached(deps, record.version_id, args, signal, tracker);
@@ -272,6 +273,13 @@ export const getProvisionText = defineTool({
               end < doc.text.length
                 ? `This page was chosen by date (${record.version_id}). To keep every page on one version, continue with version_id ${record.version_id} (continue_with gives it), and check it matches your first page.`
                 : `This page was chosen by date (${record.version_id}); check it matches your first page's version_id.`,
+            ]
+          : []),
+        // A refreshed later page is cut from a new rendering, which may not be the one the
+        // earlier pages were cut from.
+        ...(args.refresh === true && offset > 0
+          ? [
+              "This page was read from a fresh copy of the provision (refresh: true), which may not be the copy the earlier page came from. If total_chars differs from the earlier page, the text has changed: start again from offset 0.",
             ]
           : []),
         ...cacheNotes(tracker, deps.now()),

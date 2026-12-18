@@ -268,7 +268,7 @@ describe("loadConfig", () => {
       }
     });
 
-    it("are still checked when the cache is off, where they have no effect", () => {
+    it("are still checked when the cache is off, where they are not used", () => {
       const off = { [ENV.apiKey]: KEY, [ENV.cache]: "off" };
       expect(loadConfig({ ...off, [ENV.cacheHours]: "3" }, noFile)).toMatchObject({
         cache: "off",

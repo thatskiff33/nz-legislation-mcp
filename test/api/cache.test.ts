@@ -14,9 +14,9 @@ describe("MemoryCache", () => {
     let now = 0;
     const cache = new MemoryCache(10, () => now);
     cache.set("a", 1, 100);
-    expect(cache.get("a")).toBe(1);
+    expect(cache.read("a")?.value).toBe(1);
     now = 100;
-    expect(cache.get("a")).toBeUndefined();
+    expect(cache.read("a")?.value).toBeUndefined();
     expect(cache.size).toBe(0);
   });
 
@@ -24,11 +24,11 @@ describe("MemoryCache", () => {
     const cache = new MemoryCache(2);
     cache.set("a", 1, 1000);
     cache.set("b", 2, 1000);
-    expect(cache.get("a")).toBe(1); // a is now most recent
+    expect(cache.read("a")?.value).toBe(1); // a is now most recent
     cache.set("c", 3, 1000);
-    expect(cache.get("b")).toBeUndefined();
-    expect(cache.get("a")).toBe(1);
-    expect(cache.get("c")).toBe(3);
+    expect(cache.read("b")?.value).toBeUndefined();
+    expect(cache.read("a")?.value).toBe(1);
+    expect(cache.read("c")?.value).toBe(3);
     expect(cache.size).toBe(2);
   });
 
@@ -36,7 +36,7 @@ describe("MemoryCache", () => {
     const cache = new MemoryCache(2);
     cache.set("a", 1, 1000);
     cache.set("a", 2, 1000);
-    expect(cache.get("a")).toBe(2);
+    expect(cache.read("a")?.value).toBe(2);
     expect(cache.size).toBe(1);
   });
 
@@ -59,6 +59,23 @@ describe("MemoryCache", () => {
     expect(cache.read("missing")).toBeUndefined();
   });
 
+  it("can be asked for nothing older than a given time, and keeps what it does not return", () => {
+    let now = 1000;
+    const cache = new MemoryCache(10, () => now);
+    cache.set("a", "kept", 10_000);
+    now = 3000;
+    expect(cache.read("a", 1000)).toEqual({ value: "kept", storedAt: 1000 });
+    expect(cache.read("a", 999)).toEqual({ value: "kept", storedAt: 1000 });
+    expect(cache.read("a", 1001)).toBeUndefined();
+    expect(cache.read("a", Infinity)).toBeUndefined();
+    // Too old for that reader, but still there for one that does not mind.
+    expect(cache.read("a")).toEqual({ value: "kept", storedAt: 1000 });
+    expect(cache.size).toBe(1);
+    // An expired entry is not returned whatever is asked.
+    now = 11_000;
+    expect(cache.read("a", 0)).toBeUndefined();
+  });
+
   it("forgets a deleted key, releasing its weight", () => {
     const cache = new MemoryCache(10, Date.now, {
       maxWeight: 100,
@@ -68,7 +85,7 @@ describe("MemoryCache", () => {
     cache.set("b", "bb", 1000);
     cache.delete("a");
     cache.delete("never stored");
-    expect(cache.get("a")).toBeUndefined();
+    expect(cache.read("a")?.value).toBeUndefined();
     expect([cache.size, cache.weight]).toEqual([1, 2]);
   });
 });
@@ -92,41 +109,49 @@ describe("cache lifetimes", () => {
 
 describe("FetchTracker", () => {
   it("reports nothing cached, and no spread, when empty or holding one live read", () => {
-    const tracker = new FetchTracker();
-    expect([tracker.oldestCached, tracker.spreadMs]).toEqual([undefined, 0]);
-    tracker.record(5000, false);
+    const tracker = new FetchTracker(5000);
+    expect([tracker.startedAt, tracker.oldestCached, tracker.spreadMs]).toEqual([
+      5000,
+      undefined,
+      0,
+    ]);
+    tracker.record(6000);
     expect([tracker.oldestCached, tracker.spreadMs]).toEqual([undefined, 0]);
   });
 
-  it("gives the oldest cached fetch time, ignoring live reads, and the spread of them all", () => {
-    const tracker = new FetchTracker();
-    tracker.record(9000, false);
-    tracker.record(4000, true);
-    tracker.record(2000, true);
-    tracker.record(3000, true);
-    tracker.record(1000, false);
-    expect(tracker.oldestCached).toBe(2000);
-    expect(tracker.spreadMs).toBe(8000);
+  it("counts as cached only what was fetched before it started", () => {
+    const tracker = new FetchTracker(5000);
+    // Fetched at the very start, or later: fetched for this work, however it was read back.
+    tracker.record(5000);
+    tracker.record(9000);
+    expect([tracker.oldestCached, tracker.spreadMs]).toEqual([undefined, 4000]);
+    // Fetched before the start: these came from a cache, and the oldest is reported.
+    tracker.record(4999);
+    expect(tracker.oldestCached).toBe(4999);
+    tracker.record(2000);
+    tracker.record(3000);
+    expect([tracker.oldestCached, tracker.spreadMs]).toEqual([2000, 7000]);
   });
 
-  it("absorbs another tracker's records", () => {
-    const live = new FetchTracker();
-    live.record(7000, false);
-    const cached = new FetchTracker();
-    cached.record(3000, true);
-    cached.record(6000, true);
+  it("absorbs another tracker's records, judging them by its own start", () => {
+    // One scan of a list, started at 8000, used a page cached at 7000 and one fetched at 8500.
+    const scan = new FetchTracker(8000);
+    scan.record(7000);
+    scan.record(8500);
+    expect(scan.oldestCached).toBe(7000);
 
-    const total = new FetchTracker();
-    total.record(5000, true);
-    total.absorb(live);
-    expect([total.oldestCached, total.spreadMs]).toEqual([5000, 2000]);
-    total.absorb(cached);
-    expect([total.oldestCached, total.spreadMs]).toEqual([3000, 4000]);
-    // Into a tracker with nothing cached, and from an empty one.
-    live.absorb(cached);
-    expect([live.oldestCached, live.spreadMs]).toEqual([3000, 4000]);
-    live.absorb(new FetchTracker());
-    expect([live.oldestCached, live.spreadMs]).toEqual([3000, 4000]);
+    // For a tool call that started at 6000, the page from 7000 was fetched during the call.
+    const call = new FetchTracker(6000);
+    call.absorb(scan);
+    expect([call.oldestCached, call.spreadMs]).toEqual([undefined, 1500]);
+
+    // For one that started at 7500 it is a cached page, and older than the call's own read.
+    const later = new FetchTracker(7500);
+    later.record(7400);
+    later.absorb(scan);
+    expect([later.oldestCached, later.spreadMs]).toEqual([7000, 1500]);
+    later.absorb(new FetchTracker(0));
+    expect([later.oldestCached, later.spreadMs]).toEqual([7000, 1500]);
   });
 });
 
@@ -140,18 +165,18 @@ describe("MemoryCache with a size budget", () => {
       expect(cache.weight).toBeLessThanOrEqual(100);
     }
     expect(cache.size).toBeLessThanOrEqual(3);
-    expect(cache.get("k49")).toBe("x".repeat(30));
-    expect(cache.get("k0")).toBeUndefined();
+    expect(cache.read("k49")?.value).toBe("x".repeat(30));
+    expect(cache.read("k0")?.value).toBeUndefined();
   });
 
   it("keeps a recently read entry over an older one", () => {
     const cache = new MemoryCache(1000, Date.now, budget);
     cache.set("a", "a".repeat(40), 1000);
     cache.set("b", "b".repeat(40), 1000);
-    cache.get("a");
+    cache.read("a");
     cache.set("c", "c".repeat(40), 1000);
-    expect(cache.get("b")).toBeUndefined();
-    expect(cache.get("a")).toBe("a".repeat(40));
+    expect(cache.read("b")?.value).toBeUndefined();
+    expect(cache.read("a")?.value).toBe("a".repeat(40));
     expect(cache.weight).toBe(80);
   });
 
@@ -159,7 +184,7 @@ describe("MemoryCache with a size budget", () => {
     const cache = new MemoryCache(1000, Date.now, budget);
     cache.set("a", "small", 1000);
     cache.set("a", "y".repeat(101), 1000);
-    expect(cache.get("a")).toBeUndefined();
+    expect(cache.read("a")?.value).toBeUndefined();
     expect([cache.size, cache.weight]).toEqual([0, 0]);
   });
 
@@ -170,7 +195,7 @@ describe("MemoryCache with a size budget", () => {
     cache.set("a", "x".repeat(20), 10);
     expect(cache.weight).toBe(20);
     now = 10;
-    expect(cache.get("a")).toBeUndefined();
+    expect(cache.read("a")?.value).toBeUndefined();
     expect(cache.weight).toBe(0);
   });
 
@@ -178,7 +203,7 @@ describe("MemoryCache with a size budget", () => {
     const exact = new MemoryCache(1000, Date.now, budget);
     exact.set("a", "a".repeat(30), 1000);
     exact.set("b", "b".repeat(100), 1000);
-    expect([exact.get("a"), exact.get("b"), exact.weight]).toEqual([
+    expect([exact.read("a")?.value, exact.read("b")?.value, exact.weight]).toEqual([
       undefined,
       "b".repeat(100),
       100,
@@ -194,11 +219,11 @@ describe("MemoryCache with a size budget", () => {
     const cache = new MemoryCache(1000, () => now, budget);
     cache.set("old", "o".repeat(40), 5);
     cache.set("live", "l".repeat(40), 1000);
-    cache.get("old"); // most recently used, but about to expire
+    cache.read("old"); // most recently used, but about to expire
     now = 10;
     cache.set("new", "n".repeat(40), 1000);
-    expect(cache.get("live")).toBe("l".repeat(40));
-    expect(cache.get("new")).toBe("n".repeat(40));
+    expect(cache.read("live")?.value).toBe("l".repeat(40));
+    expect(cache.read("new")?.value).toBe("n".repeat(40));
     expect(cache.weight).toBe(80);
   });
 
@@ -213,7 +238,7 @@ describe("MemoryCache with a size budget", () => {
     expect(() => {
       cache.set("a", "worse", 1000);
     }).toThrow(RangeError);
-    expect([cache.get("a"), cache.weight]).toEqual(["good", 4]);
+    expect([cache.read("a")?.value, cache.weight]).toEqual(["good", 4]);
   });
 
   it.each([Number.NaN, -1, Infinity])("refuses a weight of %s", (weight) => {
@@ -242,24 +267,24 @@ describe("the response cache", () => {
       expect(cache.weight).toBeLessThanOrEqual(RESPONSE_CACHE_MAX_CHARS);
     }
     expect(cache.size).toBe(9);
-    expect(cache.get("24")).toEqual(response(24));
-    expect(cache.get("0")).toBeUndefined();
+    expect(cache.read("24")?.value).toEqual(response(24));
+    expect(cache.read("0")?.value).toBeUndefined();
     now += 1001;
-    expect(cache.get("24")).toBeUndefined();
+    expect(cache.read("24")?.value).toBeUndefined();
   });
 
   it("keeps at most 500 responses", () => {
     const cache = createResponseCache();
     for (let i = 0; i <= 500; i += 1) cache.set(String(i), { i }, 60_000);
     expect(cache.size).toBe(500);
-    expect(cache.get("0")).toBeUndefined();
-    expect(cache.get("500")).toEqual({ i: 500 });
+    expect(cache.read("0")?.value).toBeUndefined();
+    expect(cache.read("500")?.value).toEqual({ i: 500 });
   });
 
   it("uses the real clock by default", () => {
     const cache = createResponseCache();
     cache.set("a", { ok: true }, 60_000);
-    expect(cache.get("a")).toEqual({ ok: true });
+    expect(cache.read("a")?.value).toEqual({ ok: true });
     expect(cache.weight).toBe(JSON.stringify({ ok: true }).length);
   });
 });

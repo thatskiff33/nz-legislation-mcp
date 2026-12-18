@@ -51,8 +51,9 @@ export const searchLegislation = defineTool({
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, { client, now }, signal) {
-    const tracker = new FetchTracker();
-    const response = await client.searchWorks(args, { signal, fresh: args.refresh, tracker });
+    const tracker = new FetchTracker(now());
+    const notOlderThan = args.refresh === true ? tracker.startedAt : undefined;
+    const response = await client.searchWorks(args, { signal, notOlderThan, tracker });
     const results = response.results.map((work) => {
       const version = work.latest_matching_version;
       return {

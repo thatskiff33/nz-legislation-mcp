@@ -59,12 +59,12 @@ export interface Config {
   readonly cache: CacheMode;
   /**
    * Lifetime, in hours, of the "what is current" tier: search results, a work's version list
-   * and a dated version's record. No effect when `cache` is `off`.
+   * and a dated version's record. Not used when `cache` is `off` (but still checked).
    */
   readonly cacheHours: number;
   /**
    * Lifetime, in hours, of the "fixed text" tier: provision text rendered from a dated
-   * version's XML. No effect when `cache` is `off`.
+   * version's XML. Not used when `cache` is `off` (but still checked).
    */
   readonly cacheTextHours: number;
   readonly logLevel: LogLevel;

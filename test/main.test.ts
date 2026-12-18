@@ -59,7 +59,7 @@ describe("main", () => {
     expect(main(t.value)).toBeUndefined();
     expect(t.factories[0]?.()).toBeTruthy();
     expect(t.stderr.join("")).toContain('"cache":"off"');
-    // The lifetimes have no effect then, so they are not logged as if they did.
+    // The lifetimes are not used then, so they are not logged as if they were.
     expect(t.stderr.join("")).not.toContain("cacheHours");
   });
 
@@ -69,7 +69,9 @@ describe("main", () => {
     const fake = fakeFetch(json(record), json(record));
     vi.stubGlobal("fetch", fake.fn);
     // The caches read the system clock, so it is faked before they are built.
-    vi.useFakeTimers({ toFake: ["Date"], now: 0 });
+    const START = Date.parse("2026-12-18T03:10:00Z");
+    const HOUR = 60 * 60_000;
+    vi.useFakeTimers({ toFake: ["Date"], now: START });
     try {
       const logged: string[] = [];
       const deps = buildDeps(
@@ -82,15 +84,30 @@ describe("main", () => {
       );
       expect(deps.cacheLifetimes).toEqual({ currentMs: 30 * 60_000, textMs: 48 * 60 * 60_000 });
       expect(logged.join("")).toContain('"cacheHours":0.5,"cacheTextHours":48');
-      expect(deps.now()).toBe(0);
+      // The tools' clock is the system clock: it starts a call and ages a cached result.
+      expect(deps.now()).toBe(START);
+      vi.setSystemTime(START + 5);
+      expect(deps.now()).toBe(START + 5);
+      vi.setSystemTime(START);
 
+      // The response cache is on that clock, and keeps a response for the configured time.
       await deps.client.getVersion(id);
-      vi.setSystemTime(30 * 60_000 - 1);
+      vi.setSystemTime(START + HOUR / 2 - 1);
       await deps.client.getVersion(id);
       expect(fake.calls).toHaveLength(1);
-      vi.setSystemTime(30 * 60_000);
+      vi.setSystemTime(START + HOUR / 2);
       await deps.client.getVersion(id);
       expect(fake.calls).toHaveLength(2);
+
+      // So is the text cache: an entry records the time it was stored, and expires on time.
+      const stored = START + HOUR / 2;
+      const rendering = { title: "T", matches: [], text: "text" };
+      deps.textCache?.set("key", rendering, deps.cacheLifetimes?.textMs ?? 0);
+      expect(deps.textCache?.read("key")).toEqual({ value: rendering, storedAt: stored });
+      vi.setSystemTime(stored + 48 * HOUR - 1);
+      expect(deps.textCache?.read("key")).toEqual({ value: rendering, storedAt: stored });
+      vi.setSystemTime(stored + 48 * HOUR);
+      expect(deps.textCache?.read("key")).toBeUndefined();
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
