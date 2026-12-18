@@ -278,7 +278,7 @@ export const ProvisionLinksShape = {
     .string()
     .nullable()
     .describe(
-      "PCO says legislation.govt.nz redirects this address to the newest version that contains the provision (website behaviour, not a documented API feature). It is not tied to one dated version, so what it shows can change. For a citation of what was read, use the dated permalink (provision_permalink). Null if the provision has no ID, and for agency-published records.",
+      "PCO says legislation.govt.nz redirects this address to the newest version that contains the provision. That is website behaviour, not a documented API feature. It is not tied to one dated version, so what it shows can change. For a citation of what was read, use the dated permalink (provision_permalink). Null if the provision has no ID, and for agency-published records.",
     ),
 };
 

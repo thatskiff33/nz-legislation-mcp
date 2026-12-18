@@ -34,7 +34,7 @@ For clients that support them, there are also:
 
 ## Provision IDs and links
 
-The official XML gives elements an ID, such as `DLM1512304` or (for newer ones) `LMS284766`. In
+The official XML gives elements an ID, such as `DLM1512304` or (for newer ones) `LMS268933`. In
 the Acts this project checked (two documents of the Income Tax Act 2007 and one of the Secondary
 Legislation Act 2021), every section, subpart and schedule had an ID, and all but one part. Other
 kinds of legislation have not been checked. The Parliamentary Counsel Office (PCO) said by email
@@ -55,9 +55,10 @@ element it was given to. The server returns these IDs and accepts them:
   clause numbers that restart in each part of a schedule. It can also select a whole part or
   subpart, which labels cannot. Subsections and paragraphs had no ID in the Acts checked.
 - `compare_versions` by ID looks for the same ID in both versions. If both have it but under a
-  different label, or in a different part or schedule, it compares the two as one provision,
-  gives both descriptions, and says the provision appears to have been renumbered or moved. When
-  only one of the two versions has the ID, it says which, without saying why.
+  different label, or (for a schedule clause, part or subpart) in a different part or schedule,
+  it compares the two as one provision, gives both descriptions, and says the provision appears
+  to have been renumbered or moved. When only one of the two versions has the ID, it says which,
+  without saying why.
 
 Limits to know about:
 
@@ -65,7 +66,7 @@ Limits to know about:
   official website address.
 - The server builds `latest_url` but never opens it. Your browser follows it, and where it
   lands is decided by the legislation website. The redirect behind it is website behaviour, not
-  a documented API feature, and this project has checked it on a few addresses only.
+  a documented API feature, and this project has checked it on two addresses only.
 - A dated link can stop working if PCO republishes a version under a new ID. This is this
   project's reading of how versions are published, not something PCO has said.
 - Not checked: whether an ID is kept when a provision is repealed and replaced, instead of

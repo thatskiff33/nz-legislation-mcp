@@ -247,10 +247,15 @@ export function describeProvision(provision: {
   if (provision.kind === "section" && provision.schedule === null) {
     return `section ${named(label)}`;
   }
+  // "Part (unnumbered)", as for a section or schedule with no label.
+  const partName = describeEnclosing({
+    kind: provision.kind === "part" ? "part" : "subpart",
+    label,
+  });
   const own =
     provision.kind === "section"
       ? `clause ${named(label)}`
-      : describeEnclosing({ kind: provision.kind, label });
+      : `${partName}${label === "" ? " (unnumbered)" : ""}`;
   const around = [...provision.within].reverse();
   const home =
     provision.schedule === null ? [] : [`schedule ${named(cleanText(provision.schedule))}`];
@@ -295,12 +300,17 @@ export function duplicatesNote(matches: readonly Match[], chosen: OutlineEntry):
     return `${place(e)}${id === null ? "" : `, provision_id ${id}`}`;
   };
   const list = matches.map((m) => describe(m.entry)).join("; ");
-  // An ID picks one of them exactly, where the note has an ID to give.
-  const anyId = matches.some((m) => provisionIdOf(m.entry.id) !== null);
+  // An ID picks another match exactly, where the note gives the ID of one that was not used
+  // (the ID of the one that was used chooses nothing new).
+  const chosenId = provisionIdOf(chosen.id);
+  const otherHasId = matches.some((m) => {
+    const id = provisionIdOf(m.entry.id);
+    return id !== null && id !== chosenId;
+  });
   const how =
     chosen.kind === "schedule"
       ? "Duplicated schedules are usually a repealed and a current version."
-      : anyId
+      : otherHasId
         ? CHOOSE_BY_PART_OR_ID
         : CHOOSE_BY_PART;
   return `This label appears ${String(matches.length)} times (${list}). Used the one ${describe(chosen)}. ${how}`;

@@ -194,8 +194,9 @@ describe("provision IDs in output", () => {
 
     it("gives no ID for a duplicate whose id attribute is not a DLM or LMS ID", async () => {
       const notes = await notesFor([' id="DLM1"', ' id="NOTANID7"']);
+      // Only the match that was used has an ID, which chooses nothing new: no ID is offered.
       expect(notes).toContain(
-        "This label appears 2 times (in Part 1, provision_id DLM1; in Part 2). Used the one in Part 1, provision_id DLM1. Pass part (and subpart), or its provision_id, to choose another.",
+        "This label appears 2 times (in Part 1, provision_id DLM1; in Part 2). Used the one in Part 1, provision_id DLM1. Pass part (and subpart) to choose another.",
       );
       // The attribute is text from the XML: it is not passed on as an ID.
       expect(notes.join(" ")).not.toContain("NOTANID7");
@@ -204,6 +205,14 @@ describe("provision IDs in output", () => {
     it("offers provision_id only when a duplicate has one", async () => {
       expect(await notesFor(["", ' id="NOTANID7"'])).toContain(
         "This label appears 2 times (in Part 1; in Part 2). Used the one in Part 1. Pass part (and subpart) to choose another.",
+      );
+      // Only the match that was used has an ID.
+      expect(await notesFor([' id="DLM1"', ""])).toContain(
+        "This label appears 2 times (in Part 1, provision_id DLM1; in Part 2). Used the one in Part 1, provision_id DLM1. Pass part (and subpart) to choose another.",
+      );
+      // Two matches with one ID between them (not a thing PCO's XML should do): it picks neither.
+      expect(await notesFor([' id="DLM1"', ' id="DLM1"'])).toContain(
+        "This label appears 2 times (in Part 1, provision_id DLM1; in Part 2, provision_id DLM1). Used the one in Part 1, provision_id DLM1. Pass part (and subpart) to choose another.",
       );
       // The match that was not used has the ID: that is the one to choose with it.
       expect(await notesFor(["", ' id="LMS2"'])).toContain(
@@ -1020,6 +1029,20 @@ describe("compare_versions by label, with the IDs in view", () => {
       expect(out.notes.join(" ")).not.toContain("The same ID");
     });
 
+    it("does not repeat the part of a subpart that has the ID, whose name already gives it", async () => {
+      // Not a thing PCO's XML should do (an ID is one element's), but the hint must still read
+      // sensibly: the earlier section's ID is on a subpart of the later version.
+      const subpart = '<subpart id="DLM95"><label>1</label><heading>Rules</heading></subpart>';
+      const documents = {
+        [EARLIER]: act("2"),
+        [LATER]: act("2").replace(rule('id="DLM95"'), subpart),
+      };
+      const out = await compare({ section: "5" }, EARLIER, LATER, documents);
+      expect(out.notes).toContain(
+        `section 5 does not exist in the later version under that label.${follow("DLM95", LATER, "Subpart 1 of Part 2")}`,
+      );
+    });
+
     it("gives a clause, part or subpart with what it sits in, which names it", async () => {
       // A section of the body carries its parts in brackets; these already have them.
       const gone = await compare({ section: "1", schedule: "1", part: "2" }, EARLIER, LATER, {
@@ -1130,11 +1153,17 @@ describe("describeProvision", () => {
     expect(of("part", "2")).toBe("Part 2");
     expect(of("part", "Part B", "21")).toBe("Part B of schedule 21");
     expect(of("part", "Part B", "")).toBe("Part B of schedule (unnumbered)");
+    // A part or subpart with no label, as for a section or a schedule with none.
+    expect(of("part", "")).toBe("Part (unnumbered)");
+    expect(of("part", "", "1")).toBe("Part (unnumbered) of schedule 1");
+    expect(of("subpart", "", null, ["Part 1"])).toBe("Subpart (unnumbered) of Part 1");
     expect(of("subpart", "2", null, ["Part 3"])).toBe("Subpart 2 of Part 3");
     expect(of("subpart", "CB", null, ["Part C"])).toBe("Subpart CB of Part C");
     expect(of("subpart", "1", "4", ["Part 2"])).toBe("Subpart 1 of Part 2 of schedule 4");
     // Innermost first, whatever the depth.
-    expect(of("subpart", "", null, ["Part 1", "Subpart A"])).toBe("Subpart of Subpart A of Part 1");
+    expect(of("subpart", "2", null, ["Part 1", "Subpart A"])).toBe(
+      "Subpart 2 of Subpart A of Part 1",
+    );
   });
 
   it("names a clause with the part of the schedule it sits in, where its number repeats", () => {

@@ -13,7 +13,7 @@
  * check of one Act on 18 December 2026, 11 of 12 lettered versions were the only version of
  * their date. See docs/api-notes.md.
  *
- *   provision_id = DLM or LMS, then 1 to 12 digits              e.g. DLM1512304, LMS284766
+ *   provision_id = DLM or LMS, then 1 to 12 digits              e.g. DLM1512304, LMS268933
  *
  * The `id` that PCO's XML gives an element: here, a provision, part, subpart or schedule. PCO
  * said (email, 17 December 2026, summarised) that a DLM ID is stable across versions and unique
