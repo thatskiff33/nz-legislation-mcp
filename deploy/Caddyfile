@@ -1,6 +1,7 @@
 # Caddy obtains and renews the TLS certificate for your domain automatically.
 {$NZLM_DOMAIN} {
 	encode zstd gzip
-	# Pass the original Host header through (Caddy does by default); the server checks it.
+	# The server checks the Host header. Caddy passes the original through by default to a
+	# plain-HTTP upstream such as this one (since 2.11.1 it rewrites it for an HTTPS upstream).
 	reverse_proxy mcp:8080
 }
