@@ -31,7 +31,12 @@ import {
   type ToolDefinition,
   type ToolDeps,
 } from "./tools/shared.js";
-import { describeProvision, TEXT_SOURCE_NOTE } from "./tools/text-common.js";
+import {
+  CHOOSE_BY_PART,
+  CHOOSE_BY_PART_OR_ID,
+  describeProvision,
+  TEXT_SOURCE_NOTE,
+} from "./tools/text-common.js";
 
 /** Longest text a resource returns; longer provisions point to the paged tool. */
 const MAX_RESOURCE_CHARS = 50_000;
@@ -104,8 +109,12 @@ async function runTool<I extends z.ZodType, O extends z.ZodType>(
 function forResource(note: string, tool: string): string {
   return note
     .replace(
-      "Pass part (and subpart) to choose another.",
-      "To read another, use the get_provision_text tool with part and subpart, or with its provision_id (a section resource URI cannot choose).",
+      CHOOSE_BY_PART,
+      "To read another, use the get_provision_text tool with part and subpart (a section resource URI cannot choose).",
+    )
+    .replace(
+      CHOOSE_BY_PART_OR_ID,
+      "To read another, use the get_provision_text tool with part and subpart or with its provision_id, or the provision resource with its provision_id (a section resource URI cannot choose).",
     )
     .replace(
       REFRESH_HINT,
@@ -238,7 +247,7 @@ export function registerResources(server: McpServer, deps: ToolDeps): void {
     {
       title: "Text of a provision, by its ID",
       description:
-        'One section, schedule clause, schedule, part or subpart of a version of NZ legislation, chosen by its DLM or LMS ID, e.g. "DLM439056" (a provision_id from the table of contents).',
+        'One section, schedule clause, schedule, part or subpart of a version of NZ legislation, chosen by its DLM or LMS ID, e.g. "DLM439056" (a provision_id from the get_table_of_contents tool).',
       mimeType: MIME,
     },
     (uri, variables, ctx) =>

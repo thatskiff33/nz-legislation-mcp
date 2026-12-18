@@ -682,6 +682,31 @@ describe("matching by ID (issue #117)", () => {
     expect((await byId(xml, "DLM73")).text).toBe("Third\nGamma");
   });
 
+  it("reads a schedule part marked up as head1 by its ID, with the provisions and tables in it", async () => {
+    // The shape seen in the Income Tax Act 2007 (19 December 2026): a head1 with an id and
+    // type="part" inside schedule.misc, holding its label, heading and content as children.
+    // The test above has the same shape with a para child; this one has prov and table children.
+    const xml =
+      "<act><body/><schedule.group><schedule><label>1</label><heading>Rates</heading><schedule.misc>" +
+      '<head1 id="DLM81" type="part"><label>Part A</label><heading>Basic rates</heading>' +
+      "<prov><label>1</label><heading>Taxable income</heading><prov.body><subprov><label/><para><text>The rates are in the table.</text></para></subprov></prov.body></prov>" +
+      "<table><tgroup><tbody><row><entry>Band</entry><entry>Rate</entry></row><row><entry>0 to 14,000</entry><entry>10.5%</entry></row></tbody></tgroup></table>" +
+      "</head1>" +
+      '<head1 id="DLM82" type="part"><label>Part B</label><heading>Other rates</heading><para><text>Not this part.</text></para></head1>' +
+      "</schedule.misc></schedule></schedule.group></act>";
+    const doc = await byId(xml, "DLM81");
+    expect(doc.found).toMatchObject({ kind: "part", label: "Part A", schedule: "1", id: "DLM81" });
+    expect(doc.text).toBe(
+      "Part A Basic rates\n1 Taxable income\nThe rates are in the table.\n| Band | Rate |\n| 0 to 14,000 | 10.5% |",
+    );
+    // It stops at the end of the part: nothing of Part B.
+    expect(doc.text).not.toContain("Not this part.");
+    expect((await byId(xml, "DLM82")).text).toBe("Part B Other rates\nNot this part.");
+    // The part reads as it does inside its schedule's text.
+    const whole = await readLegislation(chunked(xml), { target: { schedule: "1" } });
+    expect(whole.text).toBe(`1 Rates\n${String(doc.text)}\nPart B Other rates\nNot this part.`);
+  });
+
   it("returns nothing, with the full outline, for an ID the document does not have", async () => {
     const doc = await byId(WAITANGI, "DLM1512304");
     expect(doc.found).toBeNull();

@@ -56,7 +56,7 @@ export const ProvisionShape = {
     'Schedule label, e.g. "1". With section, finds a clause inside that schedule; alone, the whole schedule. Use "" for an unnumbered schedule.',
   ),
   provision_id: ProvisionIdSchema.optional().describe(
-    'The DLM or LMS ID of one provision, e.g. "DLM1512304" (capital letters), from a provision_id in get_table_of_contents or an earlier result. Give it in place of section, schedule, part and subpart, never with them. It selects one whole section, clause, schedule, part or subpart, also where a label repeats or has changed. Subsections have no ID.',
+    'The DLM or LMS ID of one provision, e.g. "DLM1512304" (capital letters), from a provision_id in get_table_of_contents or an earlier result. Give it in place of section, schedule, part and subpart, never with them. It selects one whole section, clause, schedule, part or subpart, also where a label repeats or has changed. Subsections had no ID in the Acts checked.',
   ),
 };
 
@@ -222,24 +222,44 @@ export function describeTarget(section: string | undefined, schedule: string | u
 }
 
 /**
- * What a matched element is, in words: "section 5", "clause 3 of schedule 1", "schedule 2",
- * "Part 2" or "Subpart 1". Only the parts that name it (kind, label, schedule) are read, so an
- * outline entry and a tool's `provision` output both fit.
+ * What a matched element is, in words, with what it sits in where its label alone would not say
+ * which one it is: part and subpart labels restart in each schedule and each Part, and clause
+ * numbers in each part of a schedule.
+ *
+ *   "section 5"                       a section of the body
+ *   "schedule 2"                      a whole schedule
+ *   "clause 3 of schedule 1"          a clause, and "clause 1 of Part 2 of schedule 1"
+ *   "Part 2"                          a part of the body, and "Part B of schedule 21"
+ *   "Subpart 2 of Part 3"             a subpart, with every part or subpart around it
+ *
+ * `within` is the enclosing parts and subparts as a tool's `provision` output gives them
+ * ("Part 2", "Subpart 1"), outermost first. For an outline entry, use {@link describeEntry}.
  */
 export function describeProvision(provision: {
   readonly kind: MatchedEntry["kind"];
   readonly label: string;
   readonly schedule: string | null;
+  readonly within: readonly string[];
 }): string {
+  const named = (label: string): string => (label === "" ? "(unnumbered)" : label);
   const label = cleanText(provision.label);
-  if (provision.kind === "part" || provision.kind === "subpart") {
-    return describeEnclosing({ kind: provision.kind, label });
+  if (provision.kind === "schedule") return `schedule ${named(label)}`;
+  if (provision.kind === "section" && provision.schedule === null) {
+    return `section ${named(label)}`;
   }
-  if (provision.kind === "schedule") return describeTarget(undefined, label);
-  return describeTarget(
-    label === "" ? "(unnumbered)" : label,
-    provision.schedule === null ? undefined : cleanText(provision.schedule),
-  );
+  const own =
+    provision.kind === "section"
+      ? `clause ${named(label)}`
+      : describeEnclosing({ kind: provision.kind, label });
+  const around = [...provision.within].reverse();
+  const home =
+    provision.schedule === null ? [] : [`schedule ${named(cleanText(provision.schedule))}`];
+  return [own, ...around, ...home].join(" of ");
+}
+
+/** {@link describeProvision} for an outline entry the reader matched. */
+export function describeEntry(entry: MatchedEntry): string {
+  return describeProvision({ ...entry, within: entry.within.map(describeEnclosing) });
 }
 
 /**
@@ -256,8 +276,13 @@ export function idNotFound(id: ProvisionId, versionIds: readonly string[]): stri
           place: `either version (${String(first)} and ${second})`,
           has: "neither version has",
         };
-  return `No section, clause, schedule, part or subpart with the ID ${id} was found in ${where.place}. The ID may belong to other legislation, or to a provision that ${where.has}. Cross-headings, definitions and the document itself have IDs too, but cannot be read on their own. Use get_table_of_contents to see the IDs in a version.`;
+  return `No section, clause, schedule, part or subpart with the ID ${id} was found in ${where.place}. The ID may belong to other legislation, or to a provision that ${where.has}. Other things have IDs too and cannot be read on their own (cross-headings, definitions, defined terms, cross-references, history notes and the document itself): an ID copied from a website anchor may be one of these. Use get_table_of_contents to see the IDs in a version.`;
 }
+
+/** How the duplicate-label note says to choose another match. Resources reword both forms. */
+export const CHOOSE_BY_PART = "Pass part (and subpart) to choose another.";
+export const CHOOSE_BY_PART_OR_ID =
+  "Pass part (and subpart), or its provision_id, to choose another.";
 
 /** A note when the same label matched more than once, explaining which was used. */
 export function duplicatesNote(matches: readonly Match[], chosen: OutlineEntry): string | null {
@@ -270,10 +295,14 @@ export function duplicatesNote(matches: readonly Match[], chosen: OutlineEntry):
     return `${place(e)}${id === null ? "" : `, provision_id ${id}`}`;
   };
   const list = matches.map((m) => describe(m.entry)).join("; ");
+  // An ID picks one of them exactly, where the note has an ID to give.
+  const anyId = matches.some((m) => provisionIdOf(m.entry.id) !== null);
   const how =
     chosen.kind === "schedule"
       ? "Duplicated schedules are usually a repealed and a current version."
-      : "Pass part (and subpart) to choose another.";
+      : anyId
+        ? CHOOSE_BY_PART_OR_ID
+        : CHOOSE_BY_PART;
   return `This label appears ${String(matches.length)} times (${list}). Used the one ${describe(chosen)}. ${how}`;
 }
 

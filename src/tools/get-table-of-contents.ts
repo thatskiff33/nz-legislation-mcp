@@ -89,7 +89,7 @@ const EntrySchema = z.object({
     .string()
     .nullable()
     .describe(
-      "The entry's DLM or LMS ID in the official XML, e.g. DLM1512304; null if it has none. Pass the ID of a section, clause, schedule, part or subpart as provision_id to get_provision_text or compare_versions to select exactly that entry (a cross-heading cannot be read on its own). Where permalink is not null, permalink followed by # and this ID opens the entry in this version; get_provision_text returns that link and a latest_url.",
+      "The entry's DLM or LMS ID in the official XML, e.g. DLM1512304; null if it has none. Pass the ID of a section, clause, schedule, part or subpart as provision_id to get_provision_text or compare_versions to select exactly that entry (a cross-heading cannot be read on its own). Where permalink is not null, permalink followed by # and this ID should open the entry in this version; get_provision_text returns that link and a latest_url.",
     ),
 });
 
@@ -127,7 +127,7 @@ export const getTableOfContents = defineTool({
   description: [
     "List the structure of a version of NZ legislation: parts, subparts, cross-headings, sections and schedules, with labels to pass to get_provision_text.",
     "Choose the version with work_id (+ as_at) or version_id. For large Acts, pass part to list one Part's sections (with subpart for one subpart: subpart numbers often restart in each Part), or schedule to list one schedule's clauses. Each entry's within names its enclosing parts and subparts.",
-    "Each entry's provision_id is its DLM or LMS ID, which get_provision_text and compare_versions accept in place of labels.",
+    "Each entry's provision_id is its DLM or LMS ID, or null if it has none. get_provision_text and compare_versions accept the ID of a section, clause, schedule, part or subpart in place of labels (not the ID of a cross-heading).",
   ].join(" "),
   inputSchema: InputSchema,
   outputSchema: OutputSchema,

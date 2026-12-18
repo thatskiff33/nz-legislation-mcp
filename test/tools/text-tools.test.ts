@@ -274,7 +274,7 @@ describe("get_provision_text", () => {
     const cz23 = await getProvisionText.run({ version_id: id, section: "CZ 23" }, d, signal);
     expect(cz23.provision.repealed).toBe(false);
     expect(cz23.notes.join(" ")).toContain(
-      "This label appears 2 times (in Part C > Subpart CZ (repealed), provision_id DLM3824856; in Part C > Subpart CZ, provision_id DLM4483203). Used the one in Part C > Subpart CZ, provision_id DLM4483203. Pass part (and subpart) to choose another.",
+      "This label appears 2 times (in Part C > Subpart CZ (repealed), provision_id DLM3824856; in Part C > Subpart CZ, provision_id DLM4483203). Used the one in Part C > Subpart CZ, provision_id DLM4483203. Pass part (and subpart), or its provision_id, to choose another.",
     );
     const s24 = await getProvisionText.run({ version_id: id, section: "24" }, d, signal);
     expect(s24.provision.repealed).toBe(true);

@@ -266,7 +266,7 @@ export const ProvisionLinksShape = {
     .string()
     .nullable()
     .describe(
-      "The provision's DLM or LMS ID in the official XML, e.g. DLM1512304. It is unique, and stays with the provision across versions for the provision's lifetime (PCO). Pass it as provision_id to get_provision_text or compare_versions to select exactly this provision, whatever its label. Null if the XML gives it no such ID.",
+      "The provision's DLM or LMS ID in the official XML, e.g. DLM1512304. PCO says an ID stays with its element across versions, and that DLM IDs are unique across the corpus. Pass it as provision_id to get_provision_text or compare_versions to select exactly this provision, whatever its label. Null if the XML gives it no such ID.",
     ),
   provision_permalink: z
     .string()
@@ -278,7 +278,7 @@ export const ProvisionLinksShape = {
     .string()
     .nullable()
     .describe(
-      "Always opens the newest version that contains this provision (legislation.govt.nz redirects it there), so it is not tied to one dated version and what it shows can change. For a citation of what was read, use the dated permalink (provision_permalink). Null if the provision has no ID, and for agency-published records.",
+      "PCO says legislation.govt.nz redirects this address to the newest version that contains the provision (website behaviour, not a documented API feature). It is not tied to one dated version, so what it shows can change. For a citation of what was read, use the dated permalink (provision_permalink). Null if the provision has no ID, and for agency-published records.",
     ),
 };
 

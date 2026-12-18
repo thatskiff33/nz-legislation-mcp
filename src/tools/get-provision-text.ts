@@ -131,6 +131,16 @@ async function readCached(
 }
 
 /**
+ * The note for a repealed match. A repealed section is a marker with no text. A repealed part,
+ * subpart or schedule can still hold text, so it is only said to be marked repealed.
+ */
+function repealedNote(kind: "section" | "schedule" | "part" | "subpart"): string {
+  return kind === "section"
+    ? "This provision has been repealed; only a marker remains in this version."
+    : `This ${kind} is marked repealed.`;
+}
+
+/**
  * The warning for text from XML that stopped being readable part-way. By label, a later
  * provision with the same label may have been missed. By ID that cannot happen (one element has
  * the ID), so the warning is about the text only.
@@ -228,10 +238,10 @@ export const getProvisionText = defineTool({
   name: "get_provision_text",
   title: "Text of a provision",
   description: [
-    "Get the text of one section, a clause in a schedule, or a whole schedule, from the official XML.",
+    "Get the text of one section, a clause in a schedule, or a whole schedule (or, by its ID, a whole part or subpart) from the official XML.",
     "Choose the version with work_id (+ as_at, default today in New Zealand) or version_id. Labels come from get_table_of_contents.",
     "In place of the labels you can give provision_id (a DLM or LMS ID from get_table_of_contents or an earlier result): it picks one provision exactly, also where a label repeats, and can select a whole part or subpart.",
-    "The result's provision gives that ID with two links: provision_permalink (dated: cite this) and latest_url (always the newest version that contains the provision).",
+    "The result's provision gives that ID with two links: provision_permalink (dated: cite this) and latest_url (an address that PCO says the website redirects to the newest version that contains the provision).",
     "Long text is paged: continue with the continue_with arguments from the previous page, so all pages come from one version and provision (or raise max_chars for very long provisions such as definitions sections).",
     SAME_TOTAL_HINT,
     "Repealed provisions are marked [Repealed]; quoted words appear in quotation marks.",
@@ -300,7 +310,7 @@ export const getProvisionText = defineTool({
         // After a part-read by label, "repealed" is not stated flatly: the marker may not be the
         // whole story. By ID it is: the marker is on the one element that has the ID.
         ...(doc.found.repealed && (!doc.incomplete || selector.id !== undefined)
-          ? ["This provision has been repealed; only a marker remains in this version."]
+          ? [repealedNote(doc.found.kind)]
           : []),
         ...nonNull(duplicatesNote(doc.matches, doc.found)),
         ...(doc.incomplete ? [incompleteNote(selector, doc.found.repealed)] : []),

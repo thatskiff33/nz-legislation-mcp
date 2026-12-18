@@ -44,7 +44,7 @@ const FORMAT_ERROR =
 
 /** The message for an ID that one version does not have. */
 const notFoundIn = (id: string, versionId: string): string =>
-  `No section, clause, schedule, part or subpart with the ID ${id} was found in ${versionId}. The ID may belong to other legislation, or to a provision that this version does not have. Cross-headings, definitions and the document itself have IDs too, but cannot be read on their own. Use get_table_of_contents to see the IDs in a version.`;
+  `No section, clause, schedule, part or subpart with the ID ${id} was found in ${versionId}. The ID may belong to other legislation, or to a provision that this version does not have. Other things have IDs too and cannot be read on their own (cross-headings, definitions, defined terms, cross-references, history notes and the document itself): an ID copied from a website anchor may be one of these. Use get_table_of_contents to see the IDs in a version.`;
 
 describe("provision IDs in output", () => {
   it("lists each contents entry's ID, and no links", async () => {
@@ -174,8 +174,42 @@ describe("provision IDs in output", () => {
       signal,
     );
     expect(out.notes).toContain(
-      "This label appears 2 times (in Part 1, provision_id DLM9000022; in Part 2, provision_id DLM9000024). Used the one in Part 1, provision_id DLM9000022. Pass part (and subpart) to choose another.",
+      "This label appears 2 times (in Part 1, provision_id DLM9000022; in Part 2, provision_id DLM9000024). Used the one in Part 1, provision_id DLM9000022. Pass part (and subpart), or its provision_id, to choose another.",
     );
+  });
+
+  describe("a label that appears twice, in an invented document", () => {
+    const id = "act_public_2099_7_en_2099-01-01";
+    /** A schedule of two parts, each with a clause 1: `ids` are the clauses' `id` attributes. */
+    const twice = (ids: readonly [string, string]): string => {
+      const part = (n: number, attribute: string): string =>
+        `<part><label>${String(n)}</label><heading>Part</heading><prov${attribute}><label>1</label><heading>Rule</heading><prov.body><subprov><label/><para><text>Text.</text></para></subprov></prov.body></prov></part>`;
+      return `<act><body/><schedule.group><schedule><label>1</label><heading>Forms</heading><schedule.provisions>${part(1, ids[0])}${part(2, ids[1])}</schedule.provisions></schedule></schedule.group></act>`;
+    };
+    const notesFor = async (ids: readonly [string, string]): Promise<string[]> => {
+      const { deps: d } = deps([record(id, "act_public_2099_7")], "x", { [id]: twice(ids) });
+      const args = { version_id: id, section: "1", schedule: "1" };
+      return (await getProvisionText.run(args, d, signal)).notes;
+    };
+
+    it("gives no ID for a duplicate whose id attribute is not a DLM or LMS ID", async () => {
+      const notes = await notesFor([' id="DLM1"', ' id="NOTANID7"']);
+      expect(notes).toContain(
+        "This label appears 2 times (in Part 1, provision_id DLM1; in Part 2). Used the one in Part 1, provision_id DLM1. Pass part (and subpart), or its provision_id, to choose another.",
+      );
+      // The attribute is text from the XML: it is not passed on as an ID.
+      expect(notes.join(" ")).not.toContain("NOTANID7");
+    });
+
+    it("offers provision_id only when a duplicate has one", async () => {
+      expect(await notesFor(["", ' id="NOTANID7"'])).toContain(
+        "This label appears 2 times (in Part 1; in Part 2). Used the one in Part 1. Pass part (and subpart) to choose another.",
+      );
+      // The match that was not used has the ID: that is the one to choose with it.
+      expect(await notesFor(["", ' id="LMS2"'])).toContain(
+        "This label appears 2 times (in Part 1; in Part 2, provision_id LMS2). Used the one in Part 1. Pass part (and subpart), or its provision_id, to choose another.",
+      );
+    });
   });
 });
 
@@ -438,6 +472,79 @@ describe("get_provision_text by ID", () => {
     });
   });
 
+  describe("amendment history, by ID", () => {
+    const id = "act_public_2099_6_en_2099-01-01";
+    const xml =
+      '<act><body><prov id="DLM61"><label>1</label><heading>Rule</heading>' +
+      "<prov.body><subprov><label/><para><text>Text.</text></para></subprov></prov.body>" +
+      "<notes><history><history-note>Section 1: amended on 1 April 2100.</history-note></history></notes>" +
+      "</prov></body></act>";
+    const HISTORY = "Section 1: amended on 1 April 2100.";
+    const byId = (more: object = {}) => ({ version_id: id, provision_id: "DLM61", ...more });
+
+    it("includes the history only when asked", async () => {
+      const { deps: d } = deps(
+        [record(id, "act_public_2099_6"), record(id, "act_public_2099_6")],
+        "x",
+        { [id]: xml },
+      );
+      const plain = await getProvisionText.run(byId(), d, signal);
+      expect(plain.text).toBe("1 Rule\nText.");
+      const withHistory = await getProvisionText.run(byId({ include_history: true }), d, signal);
+      expect(withHistory.text).toContain(HISTORY);
+      expect(withHistory.text.startsWith("1 Rule\nText.")).toBe(true);
+    });
+
+    it("keeps the rendering with history apart from the one without", async () => {
+      const clock = testClock(1000);
+      const { deps: d, downloads } = cachedDeps([record(id, "act_public_2099_6")], clock.now, {
+        [id]: xml,
+      });
+      // Either order: the copy kept first must not be served for the other.
+      const plain = await getProvisionText.run(byId(), d, signal);
+      const withHistory = await getProvisionText.run(byId({ include_history: true }), d, signal);
+      expect(plain.text).not.toContain(HISTORY);
+      expect(withHistory.text).toContain(HISTORY);
+      expect(downloads()).toBe(2);
+      expect((await getProvisionText.run(byId(), d, signal)).text).toBe(plain.text);
+      expect((await getProvisionText.run(byId({ include_history: false }), d, signal)).text).toBe(
+        plain.text,
+      );
+      expect((await getProvisionText.run(byId({ include_history: true }), d, signal)).text).toBe(
+        withHistory.text,
+      );
+      expect(downloads()).toBe(2);
+    });
+  });
+
+  describe("a repealed part, subpart or schedule", () => {
+    const id = "act_public_2099_5_en_2099-01-01";
+    const prov =
+      "<prov><label>1</label><heading>Rule</heading><prov.body><subprov><label/><para><text>Text.</text></para></subprov></prov.body></prov>";
+    const xml =
+      `<act><body><part id="DLM51" deletion-status="repealed"><label>1</label><heading>Old part</heading>` +
+      `<subpart id="DLM52" deletion-status="repealed"><label>1</label><heading>Old subpart</heading>${prov}</subpart></part></body>` +
+      `<schedule.group><schedule id="DLM53" deletion-status="repealed"><label>1</label><heading>Old schedule</heading><schedule.provisions>${prov}</schedule.provisions></schedule></schedule.group></act>`;
+    const marker = "This provision has been repealed; only a marker remains in this version.";
+
+    it("is said to be marked repealed, not to be only a marker: it can still hold text", async () => {
+      const steps = [1, 2, 3, 4].map(() => record(id, "act_public_2099_5"));
+      const { deps: d } = deps(steps, "x", { [id]: xml });
+      for (const [args, kind] of [
+        [{ provision_id: "DLM51" }, "part"],
+        [{ provision_id: "DLM52" }, "subpart"],
+        [{ provision_id: "DLM53" }, "schedule"],
+        [{ schedule: "1" }, "schedule"],
+      ] as const) {
+        const out = await getProvisionText.run({ version_id: id, ...args }, d, signal);
+        expect(out.provision).toMatchObject({ kind, repealed: true });
+        expect(out.text).toContain("Text.");
+        expect(out.notes).toContain(`This ${kind} is marked repealed.`);
+        expect(out.notes).not.toContain(marker);
+      }
+    });
+  });
+
   it("notes a page chosen by date, as for a label", async () => {
     const long = WAITANGI.replace("Observance of Waitangi Day", `Observance ${"x".repeat(2200)}`);
     const page = {
@@ -630,7 +737,7 @@ describe("compare_versions by ID", () => {
     const out = await compare({ provision_id: "DLM9000012" });
     expect(compareVersions.outputSchema.parse(out)).toEqual(out);
     expect(out.notes).toContain(
-      "The provision with the ID DLM9000012 was renumbered from section 5 to section 5A between these versions. It is compared as one provision because its ID is the same in both.",
+      `The provision with the ID DLM9000012 is section 5 in ${EARLIER} and section 5A in ${LATER}, so it appears to have been renumbered or moved. It is compared as one provision because its ID is the same in both.`,
     );
     // Neither repealed nor added: both sides have it.
     expect(out.notes.join(" ")).not.toMatch(/was added|repealed|does not exist|but not in/u);
@@ -670,7 +777,9 @@ describe("compare_versions by ID", () => {
       "- A notice must be dated.",
       "+ A notice must be dated and signed.",
     ]);
-    expect(out.notes.join(" ")).not.toMatch(/renumbered|labelled differently|This label appears/u);
+    expect(out.notes.join(" ")).not.toMatch(
+      /renumbered|compared as one provision|This label appears/u,
+    );
   });
 
   it("compares a whole part by ID", async () => {
@@ -715,9 +824,32 @@ describe("compare_versions by ID", () => {
     }
   });
 
+  it("names a part or subpart with what it sits in, so a move shows", async () => {
+    // Subpart 1 of Part 2 becomes Subpart 1 of Part 3: the label is the same, its home is not.
+    const moved = LATER_XML.replace(
+      '<part id="DLM9000010"><label>2</label>',
+      '<part id="DLM9000010"><label>3</label>',
+    );
+    const out = await compare({ provision_id: "DLM9000011" }, EARLIER, LATER, {
+      [EARLIER]: EARLIER_XML,
+      [LATER]: moved,
+    });
+    expect(out.notes).toContain(
+      `The provision with the ID DLM9000011 is Subpart 1 of Part 2 in ${EARLIER} and Subpart 1 of Part 3 in ${LATER}, so it appears to have been renumbered or moved. It is compared as one provision because its ID is the same in both.`,
+    );
+    // A part of a schedule that only one version has is named with its schedule.
+    const one = await compare({ provision_id: "DLM9000023" }, EARLIER, LATER, {
+      [EARLIER]: EARLIER_XML,
+      [LATER]: LATER_XML.replace('id="DLM9000023"', ""),
+    });
+    expect(one.notes).toContain(
+      `The provision with the ID DLM9000023 is in ${EARLIER} (as Part 2 of schedule 1) but not in ${LATER}.`,
+    );
+  });
+
   it("explains an ID that neither version has", async () => {
     await expect(compare({ provision_id: "DLM1512304" })).rejects.toThrow(
-      `No section, clause, schedule, part or subpart with the ID DLM1512304 was found in either version (${EARLIER} and ${LATER}). The ID may belong to other legislation, or to a provision that neither version has. Cross-headings, definitions and the document itself have IDs too, but cannot be read on their own. Use get_table_of_contents to see the IDs in a version.`,
+      `No section, clause, schedule, part or subpart with the ID DLM1512304 was found in either version (${EARLIER} and ${LATER}). The ID may belong to other legislation, or to a provision that neither version has. Other things have IDs too and cannot be read on their own (cross-headings, definitions, defined terms, cross-references, history notes and the document itself): an ID copied from a website anchor may be one of these. Use get_table_of_contents to see the IDs in a version.`,
     );
     // Both sides are one version: it is named once.
     await expect(compare({ provision_id: "DLM1512304" }, EARLIER, EARLIER)).rejects.toThrow(
@@ -735,7 +867,7 @@ describe("compare_versions by ID", () => {
       const out = await compare({ provision_id: "DLM9000012" }, from, to, documents);
       const labels = from === EARLIER ? ["section 5", "section 5A"] : ["section 5A", "section 5"];
       expect(out.notes).toContain(
-        `The provision with the ID DLM9000012 is labelled differently in the two versions: ${String(labels[0])} in ${from} and ${String(labels[1])} in ${to}.`,
+        `The provision with the ID DLM9000012 is ${String(labels[0])} in ${from} and ${String(labels[1])} in ${to}. It is compared as one provision because its ID is the same in both.`,
       );
       expect(out.notes.join(" ")).toContain("Both versions have the same date");
       expect(out.notes.join(" ")).not.toContain("renumbered");
@@ -829,6 +961,80 @@ describe("compare_versions by label, with the IDs in view", () => {
     );
   });
 
+  describe("where the search looked, and where the ID is", () => {
+    const rule = (attributes: string): string =>
+      `<prov ${attributes}><label>5</label><heading>Rule</heading><prov.body><subprov><label/><para><text>Text.</text></para></subprov></prov.body></prov>`;
+    /** Parts 2 and 3; `home` is the part that holds section 5 (with the ID DLM95). */
+    const act = (home: "2" | "3", other = ""): string =>
+      `<act><body><part><label>2</label><heading>Two</heading>${home === "2" ? rule('id="DLM95"') : other}</part>` +
+      `<part><label>3</label><heading>Three</heading>${home === "3" ? rule('id="DLM95"') : ""}</part></body></act>`;
+
+    it("names the part the search was narrowed to, and the part that has the ID now", async () => {
+      const documents = { [EARLIER]: act("2"), [LATER]: act("3") };
+      const moved = await compare({ section: "5", part: "2" }, EARLIER, LATER, documents);
+      expect(moved.to.found).toBe(false);
+      // Not "under that label": section 5 is still section 5, in another part.
+      expect(moved.notes).toContain(
+        `section 5 does not exist in the later version within part 2.${follow("DLM95", LATER, "section 5 (in Part 3)")}`,
+      );
+      expect(moved.notes.join(" ")).not.toMatch(/under that label|repealed or renumbered/u);
+
+      const arrived = await compare({ section: "5", part: "3" }, EARLIER, LATER, documents);
+      expect(arrived.from.found).toBe(false);
+      expect(arrived.notes).toContain(
+        `section 5 does not exist in the earlier version within part 3.${follow("DLM95", EARLIER, "section 5 (in Part 2)")}`,
+      );
+      expect(arrived.notes.join(" ")).not.toMatch(/under that label|was added/u);
+    });
+
+    it("does the same between versions that share a date, in either order", async () => {
+      const LETTERED = `${EARLIER}B`;
+      const documents = { [EARLIER]: act("2"), [LETTERED]: act("3") };
+      const expected = `section 5 is in ${EARLIER} but not in ${LETTERED} within part 2.${follow("DLM95", LETTERED, "section 5 (in Part 3)")}`;
+      const out = await compare({ section: "5", part: "2" }, EARLIER, LETTERED, documents);
+      expect(out.notes).toContain(expected);
+      const back = await compare({ section: "5", part: "2" }, LETTERED, EARLIER, documents);
+      expect(back.notes).toContain(expected);
+    });
+
+    it("keeps the plain wording when the ID is nowhere in the other version", async () => {
+      // Part 2 of the later version has nothing; no element there has the ID.
+      const documents = { [EARLIER]: act("2"), [LATER]: act("2").replace(rule('id="DLM95"'), "") };
+      const out = await compare({ section: "5", part: "2" }, EARLIER, LATER, documents);
+      expect(out.notes).toContain(
+        "section 5 does not exist in the later version (it was repealed or renumbered).",
+      );
+    });
+
+    it("does not follow an ID that the other version gives to a cross-heading", async () => {
+      // A cross-heading cannot be compared or read, so its ID is nothing to repeat the call with.
+      const documents = {
+        [EARLIER]: act("2"),
+        [LATER]: act("2").replace(rule('id="DLM95"'), '<crosshead id="DLM95">Rules</crosshead>'),
+      };
+      const out = await compare({ section: "5" }, EARLIER, LATER, documents);
+      expect(out.to.found).toBe(false);
+      expect(out.notes).toContain(
+        "section 5 does not exist in the later version (it was repealed or renumbered).",
+      );
+      expect(out.notes.join(" ")).not.toContain("The same ID");
+    });
+
+    it("gives a clause, part or subpart with what it sits in, which names it", async () => {
+      // A section of the body carries its parts in brackets; these already have them.
+      const gone = await compare({ section: "1", schedule: "1", part: "2" }, EARLIER, LATER, {
+        [EARLIER]: EARLIER_XML,
+        [LATER]: LATER_XML.replace(
+          "<label>2</label><heading>Notices",
+          "<label>3</label><heading>Notices",
+        ),
+      });
+      expect(gone.notes).toContain(
+        `clause 1 of schedule 1 does not exist in the later version within part 2.${follow("DLM9000024", LATER, "clause 1 of Part 3 of schedule 1")}`,
+      );
+    });
+  });
+
   it("adds no ID note when the IDs agree, or when neither side has one", async () => {
     const agree = await compare({ section: "1" });
     expect(agree.from.provision_id).toBe("DLM9000003");
@@ -846,14 +1052,14 @@ describe("compare_versions by label, with the IDs in view", () => {
     const old = await compare({ section: "5" });
     expect(old.to.found).toBe(false);
     expect(old.notes).toContain(
-      `section 5 does not exist in the later version under that label.${follow("DLM9000012", LATER, "section 5A")}`,
+      `section 5 does not exist in the later version under that label.${follow("DLM9000012", LATER, "section 5A (in Part 2 > Subpart 1)")}`,
     );
     expect(old.notes.join(" ")).not.toContain("repealed or renumbered");
 
     const renamed = await compare({ section: "5A" });
     expect(renamed.from.found).toBe(false);
     expect(renamed.notes).toContain(
-      `section 5A does not exist in the earlier version under that label.${follow("DLM9000012", EARLIER, "section 5")}`,
+      `section 5A does not exist in the earlier version under that label.${follow("DLM9000012", EARLIER, "section 5 (in Part 2 > Subpart 1)")}`,
     );
     expect(renamed.notes.join(" ")).not.toContain("was added");
   });
@@ -886,11 +1092,11 @@ describe("compare_versions by label, with the IDs in view", () => {
     const documents = { [EARLIER]: EARLIER_XML, [LETTERED]: LATER_XML };
     const out = await compare({ section: "5" }, EARLIER, LETTERED, documents);
     expect(out.notes).toContain(
-      `section 5 is in ${EARLIER} but not in ${LETTERED}.${follow("DLM9000012", LETTERED, "section 5A")}`,
+      `section 5 is in ${EARLIER} but not in ${LETTERED} under that label.${follow("DLM9000012", LETTERED, "section 5A (in Part 2 > Subpart 1)")}`,
     );
     const back = await compare({ section: "5" }, LETTERED, EARLIER, documents);
     expect(back.notes).toContain(
-      `section 5 is in ${EARLIER} but not in ${LETTERED}.${follow("DLM9000012", LETTERED, "section 5A")}`,
+      `section 5 is in ${EARLIER} but not in ${LETTERED} under that label.${follow("DLM9000012", LETTERED, "section 5A (in Part 2 > Subpart 1)")}`,
     );
     for (const result of [out, back]) {
       expect(result.notes.join(" ")).not.toMatch(/earlier version|later version/u);
@@ -899,21 +1105,39 @@ describe("compare_versions by label, with the IDs in view", () => {
 });
 
 describe("describeProvision", () => {
-  it("names each kind of provision in words", () => {
-    const of = (
-      kind: "section" | "schedule" | "part" | "subpart",
-      label: string,
-      schedule: string | null = null,
-    ) => describeProvision({ kind, label, schedule });
+  const of = (
+    kind: "section" | "schedule" | "part" | "subpart",
+    label: string,
+    schedule: string | null = null,
+    within: readonly string[] = [],
+  ) => describeProvision({ kind, label, schedule, within });
+
+  it("names a section, a clause and a schedule in words", () => {
     expect(of("section", "5A")).toBe("section 5A");
+    expect(of("section", "")).toBe("section (unnumbered)");
     expect(of("section", "3", "1")).toBe("clause 3 of schedule 1");
     expect(of("section", "3", "")).toBe("clause 3 of schedule (unnumbered)");
-    expect(of("section", "")).toBe("section (unnumbered)");
+    expect(of("section", "", "1")).toBe("clause (unnumbered) of schedule 1");
     expect(of("schedule", "2")).toBe("schedule 2");
     expect(of("schedule", "")).toBe("schedule (unnumbered)");
+  });
+
+  it("does not add the enclosing parts to a section of the body, whose number is its own", () => {
+    expect(of("section", "5A", null, ["Part 2", "Subpart 1"])).toBe("section 5A");
+  });
+
+  it("names a part or subpart with the schedule and the parts it sits in", () => {
     expect(of("part", "2")).toBe("Part 2");
-    expect(of("part", "Part A", "1")).toBe("Part A");
-    expect(of("subpart", "CB")).toBe("Subpart CB");
-    expect(of("subpart", "")).toBe("Subpart");
+    expect(of("part", "Part B", "21")).toBe("Part B of schedule 21");
+    expect(of("part", "Part B", "")).toBe("Part B of schedule (unnumbered)");
+    expect(of("subpart", "2", null, ["Part 3"])).toBe("Subpart 2 of Part 3");
+    expect(of("subpart", "CB", null, ["Part C"])).toBe("Subpart CB of Part C");
+    expect(of("subpart", "1", "4", ["Part 2"])).toBe("Subpart 1 of Part 2 of schedule 4");
+    // Innermost first, whatever the depth.
+    expect(of("subpart", "", null, ["Part 1", "Subpart A"])).toBe("Subpart of Subpart A of Part 1");
+  });
+
+  it("names a clause with the part of the schedule it sits in, where its number repeats", () => {
+    expect(of("section", "1", "1", ["Part 2"])).toBe("clause 1 of Part 2 of schedule 1");
   });
 });

@@ -1,6 +1,7 @@
 /**
  * compare_versions: what changed in one provision between two versions or dates. The provision
- * is chosen by label, or by its DLM or LMS ID, which follows it if it was renumbered.
+ * is chosen by label, or by its DLM or LMS ID, which is looked for in both versions whatever
+ * its label is in each.
  */
 import { z } from "zod";
 import { FetchTracker } from "../api/cache.js";
@@ -23,7 +24,8 @@ import {
   type ToolDeps,
 } from "./shared.js";
 import {
-  describeProvision,
+  describeEnclosing,
+  describeEntry,
   describeScope,
   describeTarget,
   idNotFound,
@@ -111,7 +113,7 @@ const SideSchema = z.object({
 const OutputSchema = z.object({
   work_id: z.string(),
   provision: ProvisionInfoSchema.describe(
-    "The provision as it is in the later (to) version, or in the earlier (from) version if the later does not have it. Its links point into that version. Each side's own ID and dated link are in from and to.",
+    "The provision as it is in the later (to) version, or in the earlier (from) version if the later does not have it. Its provision_permalink points into that version; its latest_url is not tied to a version. Each side's own ID and dated link are in from and to.",
   ),
   from: SideSchema,
   to: SideSchema,
@@ -161,9 +163,11 @@ function sideInfo(
 }
 
 /**
- * For a comparison by label where `missing` has nothing under the label: says so if the element
- * found on the other side (by its ID, `id`) is in `missing` under another label. A side with no
- * match was read to the end, so its outline is complete. "" if there is nothing to say.
+ * For a comparison by label where `missing` has nothing under the label (or nothing in the part
+ * or subpart asked for): says so if the element found on the other side (by its ID, `id`) is in
+ * `missing` somewhere else. A side with no match was read to the end, so its outline is
+ * complete. A section of the body is given with the parts around it, so that the hint does not
+ * contradict a search that was narrowed to another part. "" if there is nothing to say.
  */
 function elsewhereHint(missing: ReadResult, id: string | null, versionId: string): string {
   if (id === null) return "";
@@ -171,7 +175,9 @@ function elsewhereHint(missing: ReadResult, id: string | null, versionId: string
     (e): e is MatchedEntry => e.id === id && e.kind !== "crosshead",
   );
   if (entry === undefined) return "";
-  return ` The same ID (${id}) is in ${versionId} as ${describeProvision(entry)}, so the provision may have been renumbered or moved: repeat the comparison with provision_id ${id} to follow it.`;
+  const inBody = entry.kind === "section" && entry.schedule === null && entry.within.length > 0;
+  const home = inBody ? ` (in ${entry.within.map(describeEnclosing).join(" > ")})` : "";
+  return ` The same ID (${id}) is in ${versionId} as ${describeEntry(entry)}${home}, so the provision may have been renumbered or moved: repeat the comparison with provision_id ${id} to follow it.`;
 }
 
 /** The two readings of a comparison, and what its notes need to name them. */
@@ -186,33 +192,47 @@ interface Sides {
   readonly toId: string;
   /** True when the two versions are different but share a date, so neither is "earlier". */
   readonly sameDate: boolean;
+  /** The part or subpart a label search was narrowed to ("part 2"), or "" if none. */
+  readonly scope: string;
 }
 
 /**
  * Notes for a comparison by label. A side with nothing under the label is reported as before,
- * unless the other side's ID is in it under another label: then it was not added or repealed.
- * Where both sides have the label, their IDs are compared, so that text under one label is not
- * passed off as one provision when the IDs do not say so.
+ * unless the other side's ID is in it somewhere else: then the note says where the search
+ * looked ("under that label", or within the part or subpart given) and points to the ID, in
+ * place of saying the provision was added or repealed. Where both sides have the label, their
+ * IDs are compared, so that text under one label is not passed off as one provision when the
+ * IDs do not say so.
  */
-function labelNotes({ what, before, after, fromId, toId, sameDate }: Sides): string[] {
+function labelNotes({ what, before, after, fromId, toId, sameDate, scope }: Sides): string[] {
   const idIn = (id: string | null, versionId: string): string =>
     id === null ? `no ID in ${versionId}` : `the ID ${id} in ${versionId}`;
+  const looked = scope === "" ? "under that label" : `within ${scope}`;
+  /** The note for the side that has no match: `lacks`, the earlier or later of the two. */
+  const missing = (
+    doc: ReadResult,
+    otherId: string | null,
+    has: string,
+    lacks: string,
+    side: "earlier" | "later",
+    reason: string,
+  ): string => {
+    const hint = elsewhereHint(doc, otherId, lacks);
+    if (hint === "") {
+      return sameDate
+        ? `${what} is in ${has} but not in ${lacks}.`
+        : `${what} does not exist in the ${side} version (${reason}).`;
+    }
+    return `${sameDate ? `${what} is in ${has} but not in ${lacks} ${looked}.` : `${what} does not exist in the ${side} version ${looked}.`}${hint}`;
+  };
   const notes: string[] = [];
   const idBefore = before.found === null ? null : provisionIdOf(before.found.id);
   const idAfter = after.found === null ? null : provisionIdOf(after.found.id);
   if (before.found === null) {
-    const hint = elsewhereHint(before, idAfter, fromId);
-    const added = hint === "" ? " (it was added)" : " under that label";
-    notes.push(
-      `${sameDate ? `${what} is in ${toId} but not in ${fromId}.` : `${what} does not exist in the earlier version${added}.`}${hint}`,
-    );
+    notes.push(missing(before, idAfter, toId, fromId, "earlier", "it was added"));
   }
   if (after.found === null) {
-    const hint = elsewhereHint(after, idBefore, toId);
-    const gone = hint === "" ? " (it was repealed or renumbered)" : " under that label";
-    notes.push(
-      `${sameDate ? `${what} is in ${fromId} but not in ${toId}.` : `${what} does not exist in the later version${gone}.`}${hint}`,
-    );
+    notes.push(missing(after, idBefore, fromId, toId, "later", "it was repealed or renumbered"));
   }
   if (before.found !== null && after.found !== null && idBefore !== idAfter) {
     notes.push(
@@ -223,21 +243,22 @@ function labelNotes({ what, before, after, fromId, toId, sameDate }: Sides): str
 }
 
 /**
- * Notes for a comparison by ID. Where both versions have the ID and its label differs, the
- * provision was renumbered (or, for two versions of one date, is labelled differently). Where
- * only one version has the ID, the note says which, and gives no reason.
+ * Notes for a comparison by ID. Where both versions have the ID but describe it differently (its
+ * label, or the schedule or part it sits in), the note gives the two descriptions, which is the
+ * evidence, and offers renumbering or a move as what appears to have happened; for two versions
+ * of one date it gives the descriptions only, with no order in time. Where only one version has
+ * the ID, the note says which, and gives no reason.
  */
 function idNotes({ what, before, after, found, fromId, toId, sameDate }: Sides): string[] {
   if (before.found === null || after.found === null) {
     const [has, lacks] = before.found === null ? [toId, fromId] : [fromId, toId];
-    return [`${what} is in ${has} (as ${describeProvision(found)}) but not in ${lacks}.`];
+    return [`${what} is in ${has} (as ${describeEntry(found)}) but not in ${lacks}.`];
   }
-  const [was, is] = [describeProvision(before.found), describeProvision(after.found)];
+  const [was, is] = [describeEntry(before.found), describeEntry(after.found)];
   if (was === is) return [];
+  const inference = sameDate ? "" : ", so it appears to have been renumbered or moved";
   return [
-    sameDate
-      ? `${what} is labelled differently in the two versions: ${was} in ${fromId} and ${is} in ${toId}.`
-      : `${what} was renumbered from ${was} to ${is} between these versions. It is compared as one provision because its ID is the same in both.`,
+    `${what} is ${was} in ${fromId} and ${is} in ${toId}${inference}. It is compared as one provision because its ID is the same in both.`,
   ];
 }
 
@@ -245,9 +266,9 @@ export const compareVersions = defineTool({
   name: "compare_versions",
   title: "Compare a provision across versions",
   description: [
-    "Show what changed in one section, schedule clause or schedule between two versions of a work, as a line diff.",
+    "Show what changed in one section, schedule clause or schedule (or, by its ID, one part or subpart) between two versions of a work, as a line diff.",
     "Give the earlier version by from_as_at or from_version_id, and the later by to_as_at or to_version_id (default today in New Zealand).",
-    "In place of the labels you can give provision_id (a DLM or LMS ID from get_table_of_contents or an earlier result): the provision is then followed by its ID, so one that was renumbered between the versions is compared as one provision, with a note of the old and new labels.",
+    "In place of the labels you can give provision_id (a DLM or LMS ID from get_table_of_contents or an earlier result): the provision is then matched by its ID in both versions, so one whose label differs between them is compared as one provision, with a note of the two labels.",
     "Useful for 'what changed since' questions; it compares consolidated text, so check amending Acts for commencement and application details.",
     "Two versions with the same date can be compared by version_id, in either order.",
   ].join(" "),
@@ -319,7 +340,8 @@ export const compareVersions = defineTool({
       notes.push(
         `Both versions have the same date (${fromId} and ${toId}). A letter after the date is added to keep IDs unique and is not a reliable sign of which version came first, so read the diff as the differences between the two, not as a change over time.`,
       );
-    const sides: Sides = { what, before, after, found, fromId, toId, sameDate };
+    const scope = describeScope(args.part, args.subpart);
+    const sides: Sides = { what, before, after, found, fromId, toId, sameDate, scope };
     notes.push(...(byId === undefined ? labelNotes(sides) : idNotes(sides)));
 
     if (before.incomplete || after.incomplete)

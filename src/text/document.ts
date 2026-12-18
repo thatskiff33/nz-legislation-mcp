@@ -59,7 +59,8 @@ interface LabelTarget {
 /**
  * What to render, by the element's `id` (a DLM or LMS ID). It selects one whole provision,
  * schedule, part or subpart: the element whose `id` is exactly this. Subsections and paragraphs
- * carry no ID, and a cross-heading has no text of its own, so neither can be selected.
+ * carried no ID in the Acts checked, and a cross-heading has no text of its own, so neither can
+ * be selected.
  */
 interface IdTarget {
   readonly id: string;

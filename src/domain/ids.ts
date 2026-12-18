@@ -13,11 +13,13 @@
  * check of one Act on 18 December 2026, 11 of 12 lettered versions were the only version of
  * their date. See docs/api-notes.md.
  *
- *   provision_id = DLM or LMS, then 1 to 12 digits              e.g. DLM1512304, LMS268923
+ *   provision_id = DLM or LMS, then 1 to 12 digits              e.g. DLM1512304, LMS284766
  *
- * The `id` that PCO's XML gives a provision, part, subpart or schedule. PCO said (email, 17
- * December 2026) that an ID is unique across the whole corpus and stays with its element for the
- * element's lifetime; newer IDs start with LMS. See docs/api-notes.md.
+ * The `id` that PCO's XML gives an element: here, a provision, part, subpart or schedule. PCO
+ * said (email, 17 December 2026, summarised) that a DLM ID is stable across versions and unique
+ * across the whole corpus, that newer IDs start with LMS, and that an ID is assigned when a
+ * provision, part, schedule or root element is created and stays the same for that element's
+ * lifetime. See docs/api-notes.md.
  */
 import {
   ID_LANGUAGE,
@@ -246,8 +248,8 @@ export interface ProvisionUrls {
  * Builds the legislation.govt.nz links to a provision from its DLM or LMS ID. Both are built from
  * parsed identifiers only.
  *
- *  - `dated`: the version's dated page ({@link websiteUrl}) with `#{id}`. The dated pages carry
- *    the IDs as anchors (checked 18 December 2026).
+ *  - `dated`: the version's dated page ({@link websiteUrl}) with `#{id}`. The dated pages
+ *    checked carried the IDs as anchors (18 and 19 December 2026).
  *  - `latest`: `.../{language}/latest/{id}`. PCO said (email, 17 December 2026) that the website
  *    redirects an ID appended to a document address to the latest version that contains it. It
  *    is not tied to one dated version. The server never requests it: it is for a reader's browser.

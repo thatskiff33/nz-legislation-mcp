@@ -122,7 +122,7 @@ describe("resource templates", () => {
     const id = "act_public_2098_1_en_2098-01-01";
     const work = "act_public_2098_1";
     const { client: c } = await connect(
-      [record(V2014), record(id, work), record(id, work), record(id, work)],
+      [record(V2014), record(id, work), record(id, work), record(id, work), record(id, work)],
       { [V2014]: WAITANGI, [id]: loadXml("provision-ids-act-2098-earlier.xml") },
     );
     const uri = `legislation://version/${V2014}/provision/DLM5865754`;
@@ -135,11 +135,19 @@ describe("resource templates", () => {
     const read = async (provisionId: string): Promise<string> =>
       textOf(await c.readResource({ uri: `legislation://version/${id}/provision/${provisionId}` }));
     const clause = await read("DLM9000024");
-    expect(clause).toContain("# Provision IDs Act 2098, clause 1 of schedule 1: Notice form");
+    expect(clause).toContain(
+      "# Provision IDs Act 2098, clause 1 of Part 2 of schedule 1: Notice form",
+    );
     expect(clause).toContain("A notice must be dated.");
     expect(clause).not.toContain("This label appears");
     expect(await read("DLM9000010")).toContain("# Provision IDs Act 2098, Part 2: Rules");
-    expect(await read("DLM9000011")).toContain("# Provision IDs Act 2098, Subpart 1: Main rules");
+    expect(await read("DLM9000011")).toContain(
+      "# Provision IDs Act 2098, Subpart 1 of Part 2: Main rules",
+    );
+    // A part of a schedule is named with its schedule: part labels restart in each one.
+    expect(await read("DLM9000023")).toContain(
+      "# Provision IDs Act 2098, Part 2 of schedule 1: Notices",
+    );
   });
 
   it("reports an ID that the version does not have as not found", async () => {
@@ -231,14 +239,31 @@ describe("resource formatting", () => {
   it("rewords tool-only advice when a label appears more than once", async () => {
     const id = "act_public_2099_3_en_2099-01-01";
     // The reader keeps scanning past a repealed match, so a repealed then a current section 1.
-    const prov = (part: string) =>
-      `<part><label>${part}</label><heading>Part ${part}</heading><prov${part === "1" ? ' deletion-status="repealed"' : ""}><label>1</label><heading>Rule ${part}</heading><prov.body><subprov><label/><para><text>Text ${part}.</text></para></subprov></prov.body></prov></part>`;
+    const prov = (part: string, attribute = "") =>
+      `<part><label>${part}</label><heading>Part ${part}</heading><prov${attribute}${part === "1" ? ' deletion-status="repealed"' : ""}><label>1</label><heading>Rule ${part}</heading><prov.body><subprov><label/><para><text>Text ${part}.</text></para></subprov></prov.body></prov></part>`;
     const xml = `<act><cover><title>Twice Act 2099</title></cover><body>${prov("1")}${prov("2")}</body></act>`;
     const { client: c } = await connect([record(id, "act_public_2099_3")], { [id]: xml });
     const text = textOf(await c.readResource({ uri: `legislation://version/${id}/section/1` }));
     expect(text).toContain("This label appears 2 times");
-    expect(text).toContain("use the get_provision_text tool with part and subpart");
-    expect(text).not.toContain("Pass part (and subpart) to choose another.");
+    expect(text).toContain(
+      "To read another, use the get_provision_text tool with part and subpart (a section resource URI cannot choose).",
+    );
+    expect(text).not.toContain("Pass part");
+    expect(text).not.toContain("provision_id");
+
+    // Where a duplicate has an ID, the provision resource can choose it too.
+    const withIds = `<act><cover><title>Twice Act 2099</title></cover><body>${prov("1", ' id="DLM1"')}${prov("2", ' id="DLM2"')}</body></act>`;
+    const { client: other } = await connect([record(id, "act_public_2099_3")], { [id]: withIds });
+    const named = textOf(
+      await other.readResource({ uri: `legislation://version/${id}/section/1` }),
+    );
+    expect(named).toContain(
+      "in Part 1 (repealed), provision_id DLM1; in Part 2, provision_id DLM2",
+    );
+    expect(named).toContain(
+      "To read another, use the get_provision_text tool with part and subpart or with its provision_id, or the provision resource with its provision_id (a section resource URI cannot choose).",
+    );
+    expect(named).not.toContain("Pass part");
   });
 
   it("uses the cache, says when a kept copy was fetched, and points to the tool for a refresh", async () => {
