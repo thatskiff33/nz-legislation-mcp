@@ -14,7 +14,7 @@ export interface NodeServerOptions {
 }
 
 /** Converts a Node request into a web Request (body streamed, aborted if the client goes). */
-export function toRequest(req: IncomingMessage, res: ServerResponse): Request {
+function toRequest(req: IncomingMessage, res: ServerResponse): Request {
   const controller = new AbortController();
   res.on("close", () => {
     if (!res.writableFinished) controller.abort();
@@ -39,7 +39,7 @@ export function toRequest(req: IncomingMessage, res: ServerResponse): Request {
 const ignore = (): void => undefined;
 
 /** Writes a web Response to a Node response, streaming the body. */
-export async function writeResponse(response: Response, res: ServerResponse): Promise<void> {
+async function writeResponse(response: Response, res: ServerResponse): Promise<void> {
   const headers: Record<string, string | string[]> = {};
   response.headers.forEach((value, name) => {
     headers[name] = value;

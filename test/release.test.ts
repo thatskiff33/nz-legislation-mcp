@@ -178,7 +178,7 @@ describe("release workflow", () => {
 
   it("writes release branches, pull requests and tags with the release App, not GITHUB_TOKEN (#53)", () => {
     const appStep =
-      "uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0";
+      "uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0";
     const rp = job("release-please");
     expect(rp).toContain(appStep);
     expect(rp).toContain("client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}");
