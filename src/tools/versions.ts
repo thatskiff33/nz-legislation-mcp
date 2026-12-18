@@ -3,13 +3,19 @@
  * Shared by get_legislation and the text tools so every tool reads "as at" the same way.
  */
 import { z } from "zod";
+import { FetchTracker } from "../api/cache.js";
 import type { LegislationClient, VersionRecord } from "../api/client.js";
-import { MAX_PER_PAGE, VersionIdSchema, WorkIdSchema } from "../domain/schemas.js";
+import { MAX_PER_PAGE, RefreshSchema, VersionIdSchema, WorkIdSchema } from "../domain/schemas.js";
 import type { Logger } from "../logger.js";
 import { suffixOf, ToolInputError, versionDate } from "./shared.js";
 
 /** Bound on version-history pages scanned for as_at (100 versions per page). */
 const MAX_HISTORY_PAGES = 20;
+/**
+ * The pages of one version list must have been fetched within this long of each other. Pages
+ * further apart were cached at different times, so they may not describe one list.
+ */
+const MAX_PAGE_SKEW_MS = 60_000;
 
 /** Input fields that pick a version. Combine with {@link refineSelector}. */
 export const VersionSelectorShape = {
@@ -21,12 +27,15 @@ export const VersionSelectorShape = {
     .describe(
       "Date (YYYY-MM-DD): use the version as at this date. Only with work_id. Defaults to today in New Zealand.",
     ),
+  refresh: RefreshSchema,
 };
 
 interface SelectorArgs {
   readonly work_id?: string | undefined;
   readonly version_id?: string | undefined;
   readonly as_at?: string | undefined;
+  /** Ask the API for every read, replacing any cached copies. */
+  readonly refresh?: boolean | undefined;
 }
 
 /** Cross-field rules for {@link VersionSelectorShape}. */
@@ -87,8 +96,13 @@ interface Scan {
   readonly exhausted: boolean;
   /** True if a version older than chosenDate was seen, so the same-date group is complete. */
   readonly leftDate: boolean;
-  /** False if the pages did not describe one list: their totals differed. */
+  /**
+   * False if the pages may not describe one list: their totals differed, or (when cached pages
+   * could be used) they were fetched more than MAX_PAGE_SKEW_MS apart.
+   */
   readonly consistent: boolean;
+  /** When each page used was fetched. */
+  readonly pages: FetchTracker;
 }
 
 /**
@@ -96,11 +110,18 @@ interface Scan {
  * collects every version with that same date (possibly spilling onto the next page).
  *
  * The pages must describe one list. Each page is fetched, and cached, on its own, so a version
- * published between two pages (or between the times two cached pages were read) shifts every
- * older version down one place: a version can then be missed, or seen twice. A changed `total`
- * shows this, unless a version was added and another deleted so the total is the same, which
- * is not detected. An ordinary scan stops there, and the caller scans again with `fresh` set, which
- * asks the API for every page; a fresh scan carries on regardless and reports the mismatch.
+ * published between two pages (or between the times two cached pages were fetched) shifts every
+ * older version down one place: a version can then be missed, or seen twice. Two checks:
+ *
+ *  - The pages' fetch times. Pages fetched more than MAX_PAGE_SKEW_MS apart were cached at
+ *    different times, so they are not trusted to be one list, whatever their totals say.
+ *  - The pages' `total`s. A changed total shows a change between two pages.
+ *
+ * An ordinary scan stops at the first failed check, and the caller scans again with `fresh`
+ * set, which asks the API for every page. A fresh scan is a live read, so only the totals are
+ * checked (a slow read is not a changed list); it carries on regardless and reports a mismatch.
+ * What is left undetected is a change during a live scan that leaves the total the same (one
+ * version added and another deleted between two pages).
  */
 async function scanHistory(
   workId: string,
@@ -119,13 +140,14 @@ async function scanHistory(
   let leftDate = false;
   let total: number | undefined;
   let consistent = true;
+  const pages = new FetchTracker();
   for (let page = 1; page <= MAX_HISTORY_PAGES; page += 1) {
     const response = await client.listVersions(
       { work_id: workId, sort: "desc", page, per_page: MAX_PER_PAGE },
-      { signal, fresh },
+      { signal, fresh, tracker: pages },
     );
     total ??= response.total;
-    if (response.total !== total) {
+    if (response.total !== total || (!fresh && pages.spreadMs > MAX_PAGE_SKEW_MS)) {
       consistent = false;
       if (!fresh) break;
     }
@@ -161,18 +183,37 @@ async function scanHistory(
     if (lastPage) exhausted = true;
     if (leftDate || lastPage) break;
   }
-  return { latestId, earliest, scanned, chosenDate, sameDay, exhausted, leftDate, consistent };
+  return {
+    latestId,
+    earliest,
+    scanned,
+    chosenDate,
+    sameDay,
+    exhausted,
+    leftDate,
+    consistent,
+    pages,
+  };
 }
 
-/** Picks a version per the selector. Notes explain any defaults or ambiguity. */
+/**
+ * Picks a version per the selector. Notes explain any defaults or ambiguity. With
+ * `args.refresh`, every read asks the API. `tracker` records when each response used was fetched.
+ */
 export async function selectVersion(
   args: SelectorArgs,
   deps: { client: LegislationClient; logger: Logger; today: () => string },
   signal: AbortSignal,
+  tracker?: FetchTracker,
 ): Promise<Selected> {
   const notes: string[] = [];
+  const refresh = args.refresh === true;
   if (args.version_id !== undefined) {
-    const record = await deps.client.getVersion(args.version_id, { signal });
+    const record = await deps.client.getVersion(args.version_id, {
+      signal,
+      fresh: refresh,
+      tracker,
+    });
     return { record, asAt: null, isLatest: null, notes };
   }
   const workId = args.work_id;
@@ -186,8 +227,11 @@ export async function selectVersion(
   // If several versions share the chosen date, we do not assume which is later: one is picked by
   // a fixed tie-break (preferredSuffix) and a note names them all. "Latest" uses the same
   // tie-break on the newest date, so API ordering cannot change either.
-  let scan = await scanHistory(workId, asAt, deps, signal, false);
-  if (!scan.consistent) scan = await scanHistory(workId, asAt, deps, signal, true);
+  // A refresh asks the API for every page from the start, so it is not scanned twice.
+  let scan = await scanHistory(workId, asAt, deps, signal, refresh);
+  if (!scan.consistent && !refresh) scan = await scanHistory(workId, asAt, deps, signal, true);
+  // Only the scan that is used counts towards the age of the result.
+  tracker?.absorb(scan.pages);
   // Still inconsistent after asking the API for every page: say so, on a result or an error.
   const changed = scan.consistent
     ? ""

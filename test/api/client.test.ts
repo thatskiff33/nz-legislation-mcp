@@ -1,12 +1,7 @@
 import { DUMMY_KEY } from "../dummy-key.js";
 import { describe, expect, it, vi } from "vitest";
-import { MemoryCache } from "../../src/api/cache.js";
-import {
-  buildApiUrl,
-  CACHE_TTL_MS,
-  LegislationClient,
-  type ClientOptions,
-} from "../../src/api/client.js";
+import { cacheLifetimes, FetchTracker, MemoryCache } from "../../src/api/cache.js";
+import { buildApiUrl, LegislationClient, type ClientOptions } from "../../src/api/client.js";
 import { ApiError } from "../../src/api/errors.js";
 import { SearchParamsSchema } from "../../src/domain/schemas.js";
 import { createLogger } from "../../src/logger.js";
@@ -618,50 +613,81 @@ describe("coalescing and caching", () => {
     expect(fake.calls).toHaveLength(2);
   });
 
-  it("keeps what decides the latest version for less time than a dated version", () => {
-    expect(CACHE_TTL_MS).toEqual({
-      search: 10 * 60 * 1000,
-      versions: 10 * 60 * 1000,
-      version: 60 * 60 * 1000,
-      text: 60 * 60 * 1000,
+  it.each([
+    ["by default: 24 hours", undefined, 24 * 60 * 60_000],
+    ["as configured: 15 minutes", cacheLifetimes({ current: 0.25, text: 9 }), 15 * 60_000],
+  ])(
+    "keeps searches, version lists and version records for the lifetime given, %s",
+    async (_name, lifetimes, lifetimeMs) => {
+      let now = 0;
+      const cache = new MemoryCache(10, () => now);
+      const [list, record, found] = [
+        fixture("work-versions-page1"),
+        fixture("version-latest"),
+        fixture("search-works"),
+      ];
+      const { c, fake } = client(
+        [json(list), json(record), json(found), json(list), json(record), json(found)],
+        { cache, cacheLifetimes: lifetimes },
+      );
+      const work = { work_id: "act_public_2007_97" };
+      const all = async (): Promise<void> => {
+        await c.listVersions(work);
+        await c.getVersion(VERSION_ID);
+        await c.searchWorks(search);
+      };
+      await all();
+      expect(fake.calls).toHaveLength(3);
+      now = lifetimeMs - 1;
+      await all();
+      expect(fake.calls).toHaveLength(3);
+      now = lifetimeMs;
+      await c.listVersions(work);
+      expect(fake.calls).toHaveLength(4);
+      expect(fake.calls[3]?.url).toContain("/v0/works/act_public_2007_97/versions/");
+      await c.getVersion(VERSION_ID);
+      expect(fake.calls).toHaveLength(5);
+      expect(fake.calls[4]?.url).toContain(`/v0/versions/${VERSION_ID}/`);
+      await c.searchWorks(search);
+      expect(fake.calls).toHaveLength(6);
+      expect(fake.calls[5]?.url).toContain("/v0/works/?");
+    },
+  );
+
+  it("tells a tracker when the response used was fetched: now, or when it was cached", async () => {
+    let now = 1000;
+    const clock = (): number => now;
+    const { c, fake } = client([json(fixture("version-latest"))], {
+      cache: new MemoryCache(10, clock),
+      now: clock,
     });
+    const live = new FetchTracker();
+    await c.getVersion(VERSION_ID, { tracker: live });
+    // A live read is not a cached one.
+    expect([live.oldestCached, live.spreadMs]).toEqual([undefined, 0]);
+
+    now = 61_000;
+    const later = new FetchTracker();
+    await c.getVersion(VERSION_ID, { tracker: later });
+    expect(later.oldestCached).toBe(1000);
+    // The live read was recorded at the time it arrived: the two are 0 ms apart.
+    later.absorb(live);
+    expect(later.spreadMs).toBe(0);
+    expect(fake.calls).toHaveLength(1);
   });
 
-  it("refetches searches and version lists after 10 minutes, a version record after an hour", async () => {
-    let now = 0;
-    const cache = new MemoryCache(10, () => now);
-    const [list, record, found] = [
-      fixture("work-versions-page1"),
-      fixture("version-latest"),
-      fixture("search-works"),
-    ];
-    const { c, fake } = client(
-      [json(list), json(record), json(found), json(list), json(found), json(record)],
-      { cache },
-    );
-    const work = { work_id: "act_public_2007_97" };
-    const all = async (): Promise<void> => {
-      await c.listVersions(work);
-      await c.getVersion(VERSION_ID);
-      await c.searchWorks(search);
-    };
-    await all();
-    expect(fake.calls).toHaveLength(3);
-    now = 10 * 60_000 - 1;
-    await all();
-    expect(fake.calls).toHaveLength(3);
-    now = 10 * 60_000;
-    await all();
-    expect(fake.calls).toHaveLength(5);
-    expect(fake.calls[3]?.url).toContain("/v0/works/act_public_2007_97/versions/");
-    expect(fake.calls[4]?.url).toContain("/v0/works/?");
-    now = 60 * 60_000 - 1;
-    await c.getVersion(VERSION_ID);
-    expect(fake.calls).toHaveLength(5);
-    now = 60 * 60_000;
-    await c.getVersion(VERSION_ID);
-    expect(fake.calls).toHaveLength(6);
-    expect(fake.calls[5]?.url).toContain(`/v0/versions/${VERSION_ID}/`);
+  it("gives every caller of one shared request the same fetch time", async () => {
+    // The clock moves on every reading, so two separate readings would differ.
+    let now = 5000;
+    const { c, fake } = client([json(fixture("version-latest"))], { now: () => (now += 1000) });
+    const [first, second] = [new FetchTracker(), new FetchTracker()];
+    await Promise.all([
+      c.getVersion(VERSION_ID, { tracker: first }),
+      c.getVersion(VERSION_ID, { tracker: second }),
+    ]);
+    first.absorb(second);
+    expect([first.oldestCached, first.spreadMs]).toEqual([undefined, 0]);
+    expect(fake.calls).toHaveLength(1);
   });
 
   it("asks the API again for a fresh read, and keeps the fresh result", async () => {
@@ -679,17 +705,25 @@ describe("coalescing and caching", () => {
     expect(fake.calls).toHaveLength(2);
   });
 
-  it("serves from the memory cache until the TTL passes", async () => {
-    let now = 0;
-    const cache = new MemoryCache(10, () => now);
-    const { c, fake } = client([json(fixture("version-latest")), json(fixture("version-latest"))], {
-      cache,
+  it("drops the cached copy when a fresh read finds the API no longer has it", async () => {
+    const record = fixture("version-latest");
+    const { c, fake } = client([json(record), status(404), json(record)], {
+      cache: new MemoryCache(10),
     });
     await c.getVersion(VERSION_ID);
+    await expectApiError(c.getVersion(VERSION_ID, { fresh: true }), "not_found");
+    // The copy from before the 404 is gone, so the next ordinary read asks the API.
     await c.getVersion(VERSION_ID);
-    expect(fake.calls).toHaveLength(1);
-    now += CACHE_TTL_MS.version + 1;
-    await c.getVersion(VERSION_ID);
+    expect(fake.calls).toHaveLength(3);
+  });
+
+  it("keeps the cached copy when a fresh read fails for another reason", async () => {
+    const { c, fake } = client([json(fixture("version-latest")), status(500)], {
+      cache: new MemoryCache(10),
+    });
+    const first = await c.getVersion(VERSION_ID);
+    await expectApiError(c.getVersion(VERSION_ID, { fresh: true }), "upstream_error");
+    expect(await c.getVersion(VERSION_ID)).toBe(first);
     expect(fake.calls).toHaveLength(2);
   });
 });

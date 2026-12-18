@@ -6,21 +6,97 @@
  * process stops. In HTTP mode the one process, and so the one cache, serves every account the
  * operator admits. PCO confirmed by email on 17 December 2026 that it has no concerns with
  * caching responses (docs/api-notes.md, issue #3). Entries are never revalidated: they are
- * served for up to their lifetime, so a result can be that much older than the live API.
+ * served for up to their lifetime, so a result can be that much older than the live API. Each
+ * entry remembers when it was stored, so a result can say how old its oldest cached part is.
  *
  * Coalescing is always on: it shares one in-flight request between identical concurrent calls
  * and stores nothing once the request settles.
  */
 
-export interface ResponseCache {
-  get(key: string): unknown;
-  set(key: string, value: unknown, ttlMs: number): void;
+/** A cached value and when it was stored (ms since epoch). */
+export interface CachedValue {
+  readonly value: unknown;
+  readonly storedAt: number;
 }
 
-interface Entry {
-  readonly value: unknown;
+export interface ResponseCache {
+  /** The live entry for a key, or undefined if there is none or it has expired. */
+  read(key: string): CachedValue | undefined;
+  set(key: string, value: unknown, ttlMs: number): void;
+  /** Forgets a key (used when a refresh finds its cached copy no longer holds). */
+  delete(key: string): void;
+}
+
+interface Entry extends CachedValue {
   readonly expiresAt: number;
   readonly weight: number;
+}
+
+/** How long results are kept, in milliseconds, by tier. */
+export interface CacheLifetimes {
+  /**
+   * "What is current": search results, a work's version list and a dated version's record.
+   * These decide which version counts as the latest, and a record's status fields describe today.
+   */
+  readonly currentMs: number;
+  /**
+   * "Fixed text": provision text rendered from one dated version's XML. It changes only if
+   * PCO corrects that version in place.
+   */
+  readonly textMs: number;
+}
+
+/**
+ * Default lifetimes in hours, and the one place they are defined (owner decision, 18 December
+ * 2026: legislation changes rarely, so results are kept for longer). LEGISLATION_NZ_CACHE_HOURS
+ * and LEGISLATION_NZ_CACHE_TEXT_HOURS override them (src/config.ts). The API is a live view that
+ * changes through the day as legislation is published, so a lifetime is also the longest a
+ * result can lag it.
+ */
+export const DEFAULT_CACHE_HOURS = { current: 24, text: 168 } as const;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/** Lifetimes in milliseconds from lifetimes in hours. */
+export function cacheLifetimes(
+  hours: { readonly current: number; readonly text: number } = DEFAULT_CACHE_HOURS,
+): CacheLifetimes {
+  return { currentMs: hours.current * HOUR_MS, textMs: hours.text * HOUR_MS };
+}
+
+/**
+ * Records when each response used by one tool call was fetched: the time it arrived for one
+ * that came from the network, the time it was stored for one that came from a cache.
+ */
+export class FetchTracker {
+  #oldest = Infinity;
+  #newest = -Infinity;
+  #oldestCached: number | undefined;
+
+  record(fetchedAt: number, cached: boolean): void {
+    this.#oldest = Math.min(this.#oldest, fetchedAt);
+    this.#newest = Math.max(this.#newest, fetchedAt);
+    if (cached) this.#oldestCached = Math.min(this.#oldestCached ?? Infinity, fetchedAt);
+  }
+
+  /** Adds everything another tracker recorded. */
+  absorb(other: FetchTracker): void {
+    this.#oldest = Math.min(this.#oldest, other.#oldest);
+    this.#newest = Math.max(this.#newest, other.#newest);
+    if (other.#oldestCached !== undefined) {
+      this.#oldestCached = Math.min(this.#oldestCached ?? Infinity, other.#oldestCached);
+    }
+  }
+
+  /** Fetch time of the oldest response that came from a cache, or undefined if none did. */
+  get oldestCached(): number | undefined {
+    return this.#oldestCached;
+  }
+
+  /** Milliseconds between the oldest and newest fetch times recorded (0 with fewer than two). */
+  get spreadMs(): number {
+    return Math.max(0, this.#newest - this.#oldest);
+  }
 }
 
 /** An optional size budget: entries are weighed (for example in characters) and the total capped. */
@@ -44,13 +120,23 @@ export class MemoryCache implements ResponseCache {
     private readonly budget?: CacheBudget,
   ) {}
 
-  get(key: string): unknown {
+  read(key: string): CachedValue | undefined {
     const entry = this.#entries.get(key);
     if (entry === undefined) return undefined;
     this.#remove(key, entry);
     if (entry.expiresAt <= this.now()) return undefined;
     this.#add(key, entry);
-    return entry.value;
+    return { value: entry.value, storedAt: entry.storedAt };
+  }
+
+  /** The live value for a key, without its stored time. */
+  get(key: string): unknown {
+    return this.read(key)?.value;
+  }
+
+  delete(key: string): void {
+    const entry = this.#entries.get(key);
+    if (entry !== undefined) this.#remove(key, entry);
   }
 
   set(key: string, value: unknown, ttlMs: number): void {
@@ -65,10 +151,10 @@ export class MemoryCache implements ResponseCache {
     const previous = this.#entries.get(key);
     if (previous !== undefined) this.#remove(key, previous);
     if (this.budget !== undefined && weight > this.budget.maxWeight) return;
-    this.#add(key, { value, expiresAt: this.now() + ttlMs, weight });
+    const time = this.now();
+    this.#add(key, { value, storedAt: time, expiresAt: time + ttlMs, weight });
     const maxWeight = this.budget?.maxWeight ?? Infinity;
     // Over a limit: drop expired entries first, so they never push out live ones.
-    const time = this.now();
     if (this.#entries.size > this.maxEntries || this.#weight > maxWeight) {
       for (const [staleKey, stale] of this.#entries) {
         if (stale.expiresAt <= time) this.#remove(staleKey, stale);

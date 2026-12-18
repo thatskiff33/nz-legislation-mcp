@@ -1,10 +1,10 @@
 /** get_provision_text: the text of one section, schedule clause or schedule. */
 import { z } from "zod";
-import { MemoryCache } from "../api/cache.js";
-import { CACHE_TTL_MS } from "../api/client.js";
+import { cacheLifetimes, FetchTracker, MemoryCache } from "../api/cache.js";
 import { readLegislation, type ReadResult } from "../text/document.js";
 import { pageBounds } from "../text/slice.js";
 import {
+  cacheNotes,
   cleanText,
   defineTool,
   permalink,
@@ -48,8 +48,8 @@ function renderedWeight(value: unknown): number {
 }
 
 /** The rendered-text cache, bounded by entry count and by total size. */
-export function createTextCache(): MemoryCache {
-  return new MemoryCache(TEXT_CACHE_MAX_ENTRIES, Date.now, {
+export function createTextCache(now: () => number = Date.now): MemoryCache {
+  return new MemoryCache(TEXT_CACHE_MAX_ENTRIES, now, {
     maxWeight: TEXT_CACHE_MAX_CHARS,
     weigh: renderedWeight,
   });
@@ -67,6 +67,8 @@ interface Rendered {
 /**
  * Reads (or, unless the cache is off, reuses) the rendered provision, so paging
  * through a long provision does not download the whole document again for every page.
+ * With `args.refresh` the cached rendering is not read, and the new one replaces it. The
+ * tracker records when the rendering used was made: now, or when the cached one was stored.
  */
 async function readCached(
   deps: ToolDeps,
@@ -77,8 +79,10 @@ async function readCached(
     part?: string | undefined;
     subpart?: string | undefined;
     include_history?: boolean | undefined;
+    refresh?: boolean | undefined;
   },
   signal: AbortSignal,
+  tracker: FetchTracker,
 ): Promise<Rendered> {
   const key = JSON.stringify([
     versionId,
@@ -88,8 +92,12 @@ async function readCached(
     args.subpart,
     args.include_history === true,
   ]);
-  const cached = deps.textCache?.get(key) as Rendered | undefined;
-  if (cached !== undefined) return cached;
+  const refresh = args.refresh === true;
+  const cached = refresh ? undefined : deps.textCache?.read(key);
+  if (cached !== undefined) {
+    tracker.record(cached.storedAt, true);
+    return cached.value as Rendered;
+  }
   const doc = await readLegislation(deps.xml(versionId, signal), {
     target: {
       section: args.section,
@@ -105,8 +113,17 @@ async function readCached(
     doc.found === null
       ? doc
       : { ...doc, outline: [], matches: doc.matches.map((m) => ({ entry: m.entry, text: "" })) };
-  // A read that failed part-way may have missed a later, live match: never keep it.
-  if (doc.found !== null && !doc.incomplete) deps.textCache?.set(key, rendered, CACHE_TTL_MS.text);
+  tracker.record(deps.now(), false);
+  // A provision that was not found is not kept, and nor is a read that failed part-way: it may
+  // have missed a later, live provision with the same label.
+  if (doc.found !== null && !doc.incomplete) {
+    // The lifetime comes from configuration, with the defaults where none was given.
+    const { textMs } = deps.cacheLifetimes ?? cacheLifetimes();
+    deps.textCache?.set(key, rendered, textMs);
+  } else if (refresh) {
+    // A refresh that cannot be kept still ends the copy it was asked to replace.
+    deps.textCache?.delete(key);
+  }
   return rendered;
 }
 
@@ -190,9 +207,10 @@ export const getProvisionText = defineTool({
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, deps, signal) {
-    const selected = await selectVersion(args, deps, signal);
+    const tracker = new FetchTracker();
+    const selected = await selectVersion(args, deps, signal, tracker);
     const { record } = selected;
-    const doc = await readCached(deps, record.version_id, args, signal);
+    const doc = await readCached(deps, record.version_id, args, signal, tracker);
     if (doc.found === null || doc.text === null) {
       const what = describeTarget(args.section, args.schedule);
       const scoped = args.part !== undefined || args.subpart !== undefined;
@@ -217,6 +235,8 @@ export const getProvisionText = defineTool({
       text: doc.text.slice(offset, end),
       offset,
       next_offset: end < doc.text.length ? end : null,
+      // refresh is not carried forward: the next page should reuse this rendering, not
+      // download the whole document again.
       continue_with:
         end < doc.text.length
           ? {
@@ -234,13 +254,16 @@ export const getProvisionText = defineTool({
       notes: [
         TEXT_SOURCE_NOTE,
         ...selected.notes,
-        ...(doc.found.repealed
+        // After a part-read, "repealed" is not stated flatly: the marker may not be the whole story.
+        ...(doc.found.repealed && !doc.incomplete
           ? ["This provision has been repealed; only a marker remains in this version."]
           : []),
         ...nonNull(duplicatesNote(doc.matches, doc.found)),
         ...(doc.incomplete
           ? [
-              "The official XML of this version could not be read to the end, so this text may be incomplete, or a later match may have been missed. Try again, or check the version on legislation.govt.nz.",
+              doc.found.repealed
+                ? "The official XML of this version could not be read to the end. What was found is a repealed marker, but a live provision with the same label later in the document may have been missed, so do not rely on this provision being repealed. Try again, or check the version on legislation.govt.nz."
+                : "The official XML of this version could not be read to the end, so this text may be incomplete, or a later provision with the same label may have been missed. Try again, or check the version on legislation.govt.nz.",
             ]
           : []),
         // A later page chosen by date could come from a newer version than the first page.
@@ -251,6 +274,7 @@ export const getProvisionText = defineTool({
                 : `This page was chosen by date (${record.version_id}); check it matches your first page's version_id.`,
             ]
           : []),
+        ...cacheNotes(tracker, deps.now()),
       ],
     };
   },

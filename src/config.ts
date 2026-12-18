@@ -7,6 +7,7 @@ import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { z } from "zod";
+import { DEFAULT_CACHE_HOURS } from "./api/cache.js";
 import { Secret } from "./secret.js";
 
 /** @internal Exported for tests. */
@@ -15,6 +16,8 @@ export const ENV = {
   apiKeyFile: "LEGISLATION_NZ_API_KEY_FILE",
   timeoutMs: "LEGISLATION_NZ_TIMEOUT_MS",
   cache: "LEGISLATION_NZ_CACHE",
+  cacheHours: "LEGISLATION_NZ_CACHE_HOURS",
+  cacheTextHours: "LEGISLATION_NZ_CACHE_TEXT_HOURS",
   logLevel: "LEGISLATION_NZ_LOG_LEVEL",
 } as const;
 
@@ -23,11 +26,29 @@ export type LogLevel = (typeof LOG_LEVELS)[number];
 
 /**
  * Response caching modes. `memory` (the default) keeps results in this process only, for the
- * short lifetimes in CACHE_TTL_MS; `off` asks the API every time. PCO confirmed by email on
- * 17 December 2026 that it has no concerns with caching responses (docs/api-notes.md, issue #3).
+ * lifetimes below; `off` asks the API every time. PCO confirmed by email on 17 December 2026
+ * that it has no concerns with caching responses (docs/api-notes.md, issue #3).
  */
 const CACHE_MODES = ["off", "memory"] as const;
 type CacheMode = (typeof CACHE_MODES)[number];
+
+/** Longest cache lifetime a setting accepts: one year. */
+const MAX_CACHE_HOURS = 8760;
+
+/**
+ * A cache lifetime in hours: a plain decimal number greater than 0 and at most one year. Other
+ * number spellings (1e3, 0x10, a sign) are refused, so a typing slip is not read as a lifetime.
+ */
+const CacheHoursSchema = z.string().transform((raw, ctx) => {
+  const text = raw.trim();
+  const hours = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : Number.NaN;
+  if (hours > 0 && hours <= MAX_CACHE_HOURS) return hours;
+  ctx.addIssue({
+    code: "custom",
+    message: `it must be a number of hours greater than 0 and at most ${String(MAX_CACHE_HOURS)} (one year). Decimals are allowed: 0.25 is 15 minutes.`,
+  });
+  return z.NEVER;
+});
 
 export interface Config {
   readonly apiKey: Secret;
@@ -35,6 +56,16 @@ export interface Config {
   readonly keySource: string;
   readonly timeoutMs: number;
   readonly cache: CacheMode;
+  /**
+   * Lifetime, in hours, of the "what is current" tier: search results, a work's version list
+   * and a dated version's record. No effect when `cache` is `off`.
+   */
+  readonly cacheHours: number;
+  /**
+   * Lifetime, in hours, of the "fixed text" tier: provision text rendered from a dated
+   * version's XML. No effect when `cache` is `off`.
+   */
+  readonly cacheTextHours: number;
   readonly logLevel: LogLevel;
 }
 
@@ -274,10 +305,32 @@ export function loadConfig(
     problems,
   );
   const cache = parseOption(env, ENV.cache, z.enum(CACHE_MODES), "memory", problems);
+  const cacheHours = parseOption(
+    env,
+    ENV.cacheHours,
+    CacheHoursSchema,
+    DEFAULT_CACHE_HOURS.current,
+    problems,
+  );
+  const cacheTextHours = parseOption(
+    env,
+    ENV.cacheTextHours,
+    CacheHoursSchema,
+    DEFAULT_CACHE_HOURS.text,
+    problems,
+  );
   const logLevel = parseOption(env, ENV.logLevel, z.enum(LOG_LEVELS), "info", problems);
 
   if (key === undefined || keySource === undefined || problems.length > 0) {
     throw new ConfigError(problems);
   }
-  return { apiKey: new Secret(key), keySource, timeoutMs, cache, logLevel };
+  return {
+    apiKey: new Secret(key),
+    keySource,
+    timeoutMs,
+    cache,
+    cacheHours,
+    cacheTextHours,
+    logLevel,
+  };
 }

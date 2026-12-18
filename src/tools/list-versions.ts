@@ -1,8 +1,10 @@
 /** list_versions: the point-in-time version history of one work. */
 import { z } from "zod";
+import { FetchTracker } from "../api/cache.js";
 import { MAX_PER_PAGE, VersionListParamsSchema } from "../domain/schemas.js";
 import { API_LIMITS } from "../domain/vocabulary.js";
 import {
+  cacheNotes,
   cleanText,
   defineTool,
   linksFrom,
@@ -28,6 +30,7 @@ const OutputSchema = z.object({
       links: LinksSchema,
     }),
   ),
+  notes: z.array(z.string()),
 });
 
 export const listVersions = defineTool({
@@ -42,8 +45,9 @@ export const listVersions = defineTool({
   inputSchema: VersionListParamsSchema,
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
-  async run(args, { client }, signal) {
-    const response = await client.listVersions(args, { signal });
+  async run(args, { client, now }, signal) {
+    const tracker = new FetchTracker();
+    const response = await client.listVersions(args, { signal, fresh: args.refresh, tracker });
     // per_page is not required in the API response: fall back to the size asked for.
     const perPage = response.per_page ?? args.per_page ?? API_LIMITS.defaultPerPage;
     return {
@@ -59,6 +63,7 @@ export const listVersions = defineTool({
         permalink: permalink(v.version_id),
         links: linksFrom(v.formats, v.version_id),
       })),
+      notes: cacheNotes(tracker, now()),
     };
   },
 });

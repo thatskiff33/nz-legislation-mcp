@@ -47,6 +47,7 @@ describe("main", () => {
     const logged = t.stderr.join("");
     expect(logged).toContain('"message":"starting"');
     expect(logged).toContain('"cache":"memory"');
+    expect(logged).toContain('"cacheHours":24,"cacheTextHours":168');
     expect(logged).not.toContain(KEY);
     t.handlers.get("SIGTERM")?.();
     expect(t.close).toHaveBeenCalledOnce();
@@ -58,6 +59,63 @@ describe("main", () => {
     expect(main(t.value)).toBeUndefined();
     expect(t.factories[0]?.()).toBeTruthy();
     expect(t.stderr.join("")).toContain('"cache":"off"');
+    // The lifetimes have no effect then, so they are not logged as if they did.
+    expect(t.stderr.join("")).not.toContain("cacheHours");
+  });
+
+  it("passes the configured lifetimes to the client and the tools, and logs them", async () => {
+    const id = "act_public_2007_97_en_2026-09-04";
+    const record = { work_id: "act_public_2007_97", version_id: id, title: "T", formats: [] };
+    const fake = fakeFetch(json(record), json(record));
+    vi.stubGlobal("fetch", fake.fn);
+    // The caches read the system clock, so it is faked before they are built.
+    vi.useFakeTimers({ toFake: ["Date"], now: 0 });
+    try {
+      const logged: string[] = [];
+      const deps = buildDeps(
+        {
+          LEGISLATION_NZ_API_KEY: KEY,
+          LEGISLATION_NZ_CACHE_HOURS: "0.5",
+          LEGISLATION_NZ_CACHE_TEXT_HOURS: "48",
+        },
+        (text) => logged.push(text),
+      );
+      expect(deps.cacheLifetimes).toEqual({ currentMs: 30 * 60_000, textMs: 48 * 60 * 60_000 });
+      expect(logged.join("")).toContain('"cacheHours":0.5,"cacheTextHours":48');
+      expect(deps.now()).toBe(0);
+
+      await deps.client.getVersion(id);
+      vi.setSystemTime(30 * 60_000 - 1);
+      await deps.client.getVersion(id);
+      expect(fake.calls).toHaveLength(1);
+      vi.setSystemTime(30 * 60_000);
+      await deps.client.getVersion(id);
+      expect(fake.calls).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses the default lifetimes when none are set, and none when the cache is off", () => {
+    const build = (env: Record<string, string>) =>
+      buildDeps({ LEGISLATION_NZ_API_KEY: KEY, ...env }, () => undefined);
+    expect(build({}).cacheLifetimes).toEqual({
+      currentMs: 24 * 60 * 60_000,
+      textMs: 7 * 24 * 60 * 60_000,
+    });
+    expect(
+      build({ LEGISLATION_NZ_CACHE: "off", LEGISLATION_NZ_CACHE_HOURS: "2" }).cacheLifetimes,
+    ).toBeUndefined();
+  });
+
+  it("refuses to start with a lifetime that is not a number of hours", () => {
+    const t = io({ LEGISLATION_NZ_API_KEY: KEY, LEGISLATION_NZ_CACHE_TEXT_HOURS: "a week" });
+    expect(main(t.value)).toBe(1);
+    expect(t.stderr.join("")).toContain(
+      "LEGISLATION_NZ_CACHE_TEXT_HOURS is invalid: it must be a number of hours greater than 0 and at most 8760",
+    );
+    expect(t.factories).toHaveLength(0);
   });
 
   it("caches by default, and not at all when the cache is turned off", async () => {

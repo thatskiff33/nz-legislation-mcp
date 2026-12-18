@@ -29,7 +29,13 @@ import { API_ORIGIN } from "../domain/vocabulary.js";
 import { silentLogger, type Logger } from "../logger.js";
 import type { Secret } from "../secret.js";
 import { USER_AGENT } from "../version.js";
-import { Coalescer, type ResponseCache } from "./cache.js";
+import {
+  cacheLifetimes,
+  Coalescer,
+  type CacheLifetimes,
+  type FetchTracker,
+  type ResponseCache,
+} from "./cache.js";
 import { ApiError, apiErrors } from "./errors.js";
 
 export type SearchResponse = z.infer<typeof SearchResponseSchema>;
@@ -52,6 +58,8 @@ export interface CallOptions {
   readonly signal?: AbortSignal | undefined;
   /** Ask the API even if a cached copy exists (the fresh result replaces the cached one). */
   readonly fresh?: boolean | undefined;
+  /** Records when the response used was fetched: now, or when a cached copy was stored. */
+  readonly tracker?: FetchTracker | undefined;
 }
 
 export interface ClientOptions {
@@ -61,6 +69,8 @@ export interface ClientOptions {
   /** Overall budget for one call, including retries and backoff. Default 25 s. */
   readonly totalBudgetMs?: number;
   readonly cache?: ResponseCache | undefined;
+  /** How long responses are kept in `cache`. Default: DEFAULT_CACHE_HOURS. */
+  readonly cacheLifetimes?: CacheLifetimes | undefined;
   readonly logger?: Logger;
   readonly fetch?: typeof fetch;
   /** Retries after the first attempt for retryable failures. */
@@ -75,24 +85,6 @@ export interface ClientOptions {
   readonly sleep?: (ms: number) => Promise<void>;
   readonly random?: () => number;
 }
-
-/**
- * Cache lifetimes (used unless the cache is turned off). The API is a live view that changes
- * through the day as legislation is published, so a lifetime is also the longest a result can
- * lag it.
- *
- *  - `search` and `versions` (a work's version list) decide what counts as the latest version,
- *    so they are kept for the shortest time.
- *  - `version` (one dated version's record) and `text` (provision text rendered from one dated
- *    version's XML) describe a fixed version. Its text changes only if the version is corrected
- *    in place; the status fields in its record describe today.
- */
-export const CACHE_TTL_MS = {
-  search: 10 * 60 * 1000,
-  versions: 10 * 60 * 1000,
-  version: 60 * 60 * 1000,
-  text: 60 * 60 * 1000,
-} as const;
 
 /**
  * Added to a 404 for a version_id. Our reading of PCO's email of 17 December 2026 (not something
@@ -117,6 +109,8 @@ export class LegislationClient {
   readonly #timeoutMs: number;
   readonly #totalBudgetMs: number;
   readonly #cache: ResponseCache | undefined;
+  /** Lifetime of every API response: all three endpoints are in the "what is current" tier. */
+  readonly #cacheTtlMs: number;
   readonly #logger: Logger;
   readonly #fetch: typeof fetch;
   readonly #maxRetries: number;
@@ -141,6 +135,7 @@ export class LegislationClient {
     this.#timeoutMs = options.timeoutMs;
     this.#totalBudgetMs = options.totalBudgetMs ?? 25_000;
     this.#cache = options.cache;
+    this.#cacheTtlMs = (options.cacheLifetimes ?? cacheLifetimes()).currentMs;
     this.#logger = options.logger ?? silentLogger;
     this.#fetch = options.fetch ?? globalThis.fetch;
     this.#maxRetries = options.maxRetries ?? 2;
@@ -163,14 +158,7 @@ export class LegislationClient {
   async searchWorks(params: SearchParams, options: CallOptions = {}): Promise<SearchResponse> {
     const query = toSearchQuery(params);
     query.sort();
-    return this.#get(
-      "/v0/works/",
-      query,
-      SearchResponseSchema,
-      CACHE_TTL_MS.search,
-      "Search",
-      options,
-    );
+    return this.#get("/v0/works/", query, SearchResponseSchema, "Search", options);
   }
 
   /** List versions of a work (GET /v0/works/{work_id}/versions/). */
@@ -189,7 +177,6 @@ export class LegislationClient {
       `/v0/works/${encodeURIComponent(params.work_id)}/versions/`,
       query,
       VersionListResponseSchema,
-      CACHE_TTL_MS.versions,
       `Work ${params.work_id}`,
       options,
     );
@@ -203,7 +190,6 @@ export class LegislationClient {
       `/v0/versions/${encodeURIComponent(versionId)}/`,
       new URLSearchParams(),
       VersionRecordSchema,
-      CACHE_TTL_MS.version,
       `Version ${versionId}`,
       options,
       VERSION_NOT_FOUND_HINT,
@@ -216,26 +202,38 @@ export class LegislationClient {
     path: string,
     query: URLSearchParams,
     schema: z.ZodType<T>,
-    ttlMs: number,
     what: string,
-    { signal, fresh }: CallOptions,
+    { signal, fresh, tracker }: CallOptions,
     notFoundHint = "",
   ): Promise<T> {
     if (signal?.aborted === true) throw apiErrors.cancelled();
     const url = buildApiUrl(path, query);
     const key = url.toString();
 
-    const cached = fresh === true ? undefined : this.#cache?.get(key);
-    if (cached !== undefined) return cached as T;
+    const cached = fresh === true ? undefined : this.#cache?.read(key);
+    if (cached !== undefined) {
+      tracker?.record(cached.storedAt, true);
+      return cached.value as T;
+    }
 
     // The shared request is bounded by the client's own budget; a caller's signal only
     // detaches that caller, so cancelling one caller never fails the others.
     const shared = this.#coalescer.run(key, async () => {
-      const value = deepFreeze(await this.#fetchWithRetry(url, schema, what, notFoundHint));
-      this.#cache?.set(key, value, ttlMs);
-      return value;
+      let value: T;
+      try {
+        value = deepFreeze(await this.#fetchWithRetry(url, schema, what, notFoundHint));
+      } catch (error) {
+        // The API says this no longer exists: a copy kept from before must not outlive that
+        // answer (only a fresh read can find one here; an ordinary read had no live copy).
+        if (error instanceof ApiError && error.kind === "not_found") this.#cache?.delete(key);
+        throw error;
+      }
+      this.#cache?.set(key, value, this.#cacheTtlMs);
+      return { value, fetchedAt: this.#now() };
     });
-    return raceAbort(shared, signal);
+    const { value, fetchedAt } = await raceAbort(shared, signal);
+    tracker?.record(fetchedAt, false);
+    return value;
   }
 
   async #fetchWithRetry<T>(

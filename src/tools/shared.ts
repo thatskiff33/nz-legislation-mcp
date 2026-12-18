@@ -5,7 +5,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import type { ResponseCache } from "../api/cache.js";
+import type { CacheLifetimes, FetchTracker, ResponseCache } from "../api/cache.js";
 import type { LegislationClient } from "../api/client.js";
 import { ApiError } from "../api/errors.js";
 import { parseVersionId, websiteUrl } from "../domain/ids.js";
@@ -26,8 +26,15 @@ export interface ToolDeps {
   readonly logger: Logger;
   /** Today's date in New Zealand (YYYY-MM-DD); injectable for tests. */
   readonly today: () => string;
+  /** The current time (ms since epoch), for the age of cached results; injectable for tests. */
+  readonly now: () => number;
   /** Cache of rendered provision text (absent when LEGISLATION_NZ_CACHE=off). */
   readonly textCache?: ResponseCache | undefined;
+  /**
+   * How long cached results are kept, from configuration (absent when LEGISLATION_NZ_CACHE=off).
+   * The text cache uses its text lifetime; the server instructions state both.
+   */
+  readonly cacheLifetimes?: CacheLifetimes | undefined;
   /** Streams the official XML of a version (see src/text/xml-source.ts). */
   readonly xml: (versionId: string, signal: AbortSignal) => AsyncIterable<string>;
 }
@@ -250,16 +257,95 @@ export function isProvisional(versionId: string): boolean {
   return parsed.ok ? parsed.value.provisional : false;
 }
 
-/** Today's date in New Zealand as YYYY-MM-DD (built from parts, so locale data cannot change it). */
-export function todayInNewZealand(now: Date = new Date()): string {
+/** The parts of a moment in New Zealand (built from parts, so locale data cannot change them). */
+function partsInNewZealand(
+  moment: Date,
+  options: Intl.DateTimeFormatOptions,
+): Record<string, string> {
   const parts = new Intl.DateTimeFormat("en-NZ", {
     timeZone: "Pacific/Auckland",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(now);
-  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    ...options,
+  }).formatToParts(moment);
+  return Object.fromEntries(parts.map((p) => [p.type, p.value]));
+}
+
+/** Today's date in New Zealand as YYYY-MM-DD. */
+export function todayInNewZealand(now: Date = new Date()): string {
+  const map = partsInNewZealand(now, { year: "numeric", month: "2-digit", day: "2-digit" });
   return `${String(map["year"])}-${String(map["month"])}-${String(map["day"])}`;
+}
+
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+/**
+ * A moment as a date and time of day in New Zealand, e.g. "18 December 2026 at 4:10 pm".
+ *
+ * @internal Exported for tests.
+ */
+export function dateTimeInNewZealand(moment: Date): string {
+  const map = partsInNewZealand(moment, {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const hour = Number(map["hour"]);
+  const month = String(MONTHS[Number(map["month"]) - 1]);
+  const time = `${String(hour % 12 === 0 ? 12 : hour % 12)}:${String(map["minute"])} ${hour < 12 ? "am" : "pm"}`;
+  return `${String(Number(map["day"]))} ${month} ${String(map["year"])} at ${time}`;
+}
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+/** "3 hours", "1 day": a count with its unit, singular or plural. */
+export function countOf(count: number, unit: string): string {
+  return `${String(count)} ${unit}${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * A rough age for a cached result, e.g. "about 3 hours ago": minutes under an hour, hours under
+ * two days, then days. A clock set backwards gives "less than a minute ago", never a negative.
+ *
+ * @internal Exported for tests.
+ */
+export function roughAge(ageMs: number): string {
+  if (ageMs < MINUTE_MS) return "less than a minute ago";
+  if (ageMs < HOUR_MS) return `about ${countOf(Math.round(ageMs / MINUTE_MS), "minute")} ago`;
+  if (ageMs < 2 * DAY_MS) return `about ${countOf(Math.round(ageMs / HOUR_MS), "hour")} ago`;
+  return `about ${countOf(Math.round(ageMs / DAY_MS), "day")} ago`;
+}
+
+/** How a cached result says to ask PCO again. Resources reword it (they cannot pass refresh). */
+export const REFRESH_HINT = "To ask PCO again, repeat the call with refresh: true.";
+
+/**
+ * The note for a result that used a cached copy: when its oldest cached part was fetched. No
+ * note when nothing came from a cache. It says "some or all" because the tracker knows which
+ * responses were cached, not how much of the result each one decided.
+ */
+export function cacheNotes(tracker: FetchTracker, now: number): string[] {
+  const oldest = tracker.oldestCached;
+  if (oldest === undefined) return [];
+  return [
+    `Some or all of this result came from this server's cache. The oldest part was fetched from PCO on ${dateTimeInNewZealand(new Date(oldest))} NZ time (${roughAge(now - oldest)}). ${REFRESH_HINT}`,
+  ];
 }
 
 /** Standard reminder included with every legislation result. */

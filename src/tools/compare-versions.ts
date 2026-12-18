@@ -1,10 +1,17 @@
 /** compare_versions: what changed in one provision between two versions or dates. */
 import { z } from "zod";
+import { FetchTracker } from "../api/cache.js";
 import { readLegislation, type ReadResult } from "../text/document.js";
 import { safeCut } from "../text/slice.js";
 import { diffLines, formatDiff } from "../text/diff.js";
-import { VersionIdSchema, WorkIdSchema } from "../domain/schemas.js";
-import { defineTool, READ_ONLY_API_TOOL, ToolInputError, type ToolDeps } from "./shared.js";
+import { RefreshSchema, VersionIdSchema, WorkIdSchema } from "../domain/schemas.js";
+import {
+  cacheNotes,
+  defineTool,
+  READ_ONLY_API_TOOL,
+  ToolInputError,
+  type ToolDeps,
+} from "./shared.js";
 import {
   describeScope,
   describeTarget,
@@ -31,6 +38,7 @@ const InputSchema = z
       .optional()
       .describe("Later date (YYYY-MM-DD). Defaults to today in New Zealand."),
     to_version_id: VersionIdSchema.optional().describe("Or: the later version exactly."),
+    refresh: RefreshSchema,
   })
   .superRefine((args, ctx) => {
     if (args.section === undefined && args.schedule === undefined) {
@@ -128,19 +136,24 @@ export const compareVersions = defineTool({
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, deps, signal) {
+    // One tracker for both sides: the note gives the oldest cached part of the whole result.
+    const tracker = new FetchTracker();
+    const { refresh } = args;
     const from = await selectVersion(
       args.from_version_id === undefined
-        ? { work_id: args.work_id, as_at: args.from_as_at }
-        : { version_id: args.from_version_id },
+        ? { work_id: args.work_id, as_at: args.from_as_at, refresh }
+        : { version_id: args.from_version_id, refresh },
       deps,
       signal,
+      tracker,
     );
     const to = await selectVersion(
       args.to_version_id === undefined
-        ? { work_id: args.work_id, as_at: args.to_as_at }
-        : { version_id: args.to_version_id },
+        ? { work_id: args.work_id, as_at: args.to_as_at, refresh }
+        : { version_id: args.to_version_id, refresh },
       deps,
       signal,
+      tracker,
     );
     const fromId = from.record.version_id;
     const toId = to.record.version_id;
@@ -242,7 +255,8 @@ export const compareVersions = defineTool({
       lines_removed: removed,
       diff,
       diff_truncated: truncated,
-      notes,
+      // The XML of each side is downloaded on every call, so only the API lookups can be cached.
+      notes: [...notes, ...cacheNotes(tracker, deps.now())],
     };
   },
 });

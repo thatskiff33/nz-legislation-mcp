@@ -1,7 +1,13 @@
 // The whole server in-process, through the official client over an in-memory transport.
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { createServer, SERVER_INSTRUCTIONS } from "../src/server.js";
+import { cacheLifetimes } from "../src/api/cache.js";
+import {
+  createServer,
+  describeLifetime,
+  SERVER_INSTRUCTIONS,
+  serverInstructions,
+} from "../src/server.js";
 import type { ToolDeps } from "../src/tools/shared.js";
 import { VERSION } from "../src/version.js";
 import { fixture } from "./fixtures.js";
@@ -27,15 +33,87 @@ afterEach(async () => {
 
 describe("server", () => {
   it("identifies itself and gives usage instructions", async () => {
-    const { client: c } = await connect([]);
+    const { client: c } = await connect([], { cacheLifetimes: cacheLifetimes() });
     expect(c.getServerVersion()).toMatchObject({ name: "nz-legislation-mcp", version: VERSION });
     expect(c.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+    expect(c.getInstructions()).toContain("Typical flow: search_legislation to find a work_id");
   });
 
-  it("tells the model how far results can lag the live API", () => {
-    expect(SERVER_INSTRUCTIONS).toContain(
-      "searches and version lists for up to 10 minutes, version details and provision text for up to 60 minutes",
+  it("tells the model how far results can lag the live API, and what to do about it", () => {
+    expect(SERVER_INSTRUCTIONS.split("\n").at(-1)).toBe(
+      "Results can be behind the live API, because this server keeps them in memory: searches, version lists and version details for up to 24 hours, and provision text for up to 7 days. A result that used a kept copy says when it was fetched, in its notes. If it matters whether something was published recently, repeat the call with refresh: true to ask PCO again, or tell the user to check legislation.govt.nz.",
     );
+  });
+
+  it("states the configured lifetimes in the instructions it sends", async () => {
+    const { client: c } = await connect([], {
+      cacheLifetimes: cacheLifetimes({ current: 1, text: 72 }),
+    });
+    const sent = c.getInstructions() ?? "";
+    expect(sent).toContain(
+      "searches, version lists and version details for up to 1 hour, and provision text for up to 3 days.",
+    );
+    expect(sent).not.toContain("24 hours");
+    expect(sent).not.toContain("7 days");
+    expect(sent).toBe(serverInstructions(cacheLifetimes({ current: 1, text: 72 })));
+  });
+
+  it("says nothing about kept results when the cache is off", async () => {
+    // The test harness has no cache, like a server run with LEGISLATION_NZ_CACHE=off.
+    const { client: c } = await connect([]);
+    const sent = c.getInstructions() ?? "";
+    expect(sent).toBe(serverInstructions(undefined));
+    expect(sent).not.toContain("in memory");
+    expect(sent).not.toContain("refresh");
+    expect(sent.split("\n")).toHaveLength(SERVER_INSTRUCTIONS.split("\n").length - 1);
+    expect(sent).toContain("Each user's API key has a daily quota");
+  });
+
+  it.each([
+    [24, "24 hours"],
+    [168, "7 days"],
+    [1, "1 hour"],
+    [1.5, "1.5 hours"],
+    [36, "36 hours"],
+    [47, "47 hours"],
+    [48, "2 days"],
+    [50, "50 hours"],
+    [8760, "365 days"],
+    [0.25, "15 minutes"],
+    [0.5, "30 minutes"],
+    [1 / 60, "1 minute"],
+    [1 / 3, "20 minutes"],
+    [2.345, "2.35 hours"],
+    [0.000001, "0.01 minutes"],
+  ])("describes a lifetime of %s hours as %s", (hours, text) => {
+    expect(describeLifetime(cacheLifetimes({ current: hours, text: 1 }).currentMs)).toBe(text);
+  });
+
+  it("offers refresh on every tool that reads the API or the text cache, and only those", async () => {
+    const { client: c } = await connect([]);
+    const { tools } = await c.listTools();
+    const withRefresh = tools
+      .filter((tool) => "refresh" in (tool.inputSchema.properties ?? {}))
+      .map((tool) => tool.name);
+    expect(withRefresh).toEqual([
+      "search_legislation",
+      "get_legislation",
+      "list_versions",
+      "get_table_of_contents",
+      "get_provision_text",
+      "compare_versions",
+    ]);
+    for (const tool of tools.filter((t) => t.name !== "get_api_quota")) {
+      expect(tool.inputSchema.properties?.["refresh"], tool.name).toEqual({
+        type: "boolean",
+        description:
+          "Set true to ask PCO again instead of using this server's cached copy. Use it when it matters whether something was published recently. Default false.",
+      });
+      expect(tool.inputSchema.required ?? [], tool.name).not.toContain("refresh");
+      // Every one of them has notes to carry the cache note.
+      expect(tool.outputSchema?.["properties"], tool.name).toHaveProperty("notes");
+      expect(tool.outputSchema?.["required"], tool.name).toContain("notes");
+    }
   });
 
   it("does not advertise tool list changes", async () => {

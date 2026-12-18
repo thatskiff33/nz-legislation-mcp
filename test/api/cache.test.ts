@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  cacheLifetimes,
   Coalescer,
   createResponseCache,
+  DEFAULT_CACHE_HOURS,
+  FetchTracker,
   MemoryCache,
   RESPONSE_CACHE_MAX_CHARS,
 } from "../../src/api/cache.js";
@@ -35,6 +38,95 @@ describe("MemoryCache", () => {
     cache.set("a", 2, 1000);
     expect(cache.get("a")).toBe(2);
     expect(cache.size).toBe(1);
+  });
+
+  it("remembers when each entry was stored, and a read does not change it", () => {
+    let now = 500;
+    const cache = new MemoryCache(10, () => now);
+    cache.set("a", "first", 10_000);
+    now = 700;
+    cache.set("b", "second", 10_000);
+    now = 900;
+    expect(cache.read("a")).toEqual({ value: "first", storedAt: 500 });
+    expect(cache.read("b")).toEqual({ value: "second", storedAt: 700 });
+    expect(cache.read("a")).toEqual({ value: "first", storedAt: 500 });
+    // Storing again restarts both the stored time and the lifetime.
+    cache.set("a", "again", 10_000);
+    expect(cache.read("a")).toEqual({ value: "again", storedAt: 900 });
+    now = 10_700;
+    expect(cache.read("b")).toBeUndefined();
+    expect(cache.read("a")).toEqual({ value: "again", storedAt: 900 });
+    expect(cache.read("missing")).toBeUndefined();
+  });
+
+  it("forgets a deleted key, releasing its weight", () => {
+    const cache = new MemoryCache(10, Date.now, {
+      maxWeight: 100,
+      weigh: (value) => String(value).length,
+    });
+    cache.set("a", "aaaa", 1000);
+    cache.set("b", "bb", 1000);
+    cache.delete("a");
+    cache.delete("never stored");
+    expect(cache.get("a")).toBeUndefined();
+    expect([cache.size, cache.weight]).toEqual([1, 2]);
+  });
+});
+
+describe("cache lifetimes", () => {
+  it("default to 24 hours for what is current and 7 days for fixed text", () => {
+    expect(DEFAULT_CACHE_HOURS).toEqual({ current: 24, text: 168 });
+    expect(cacheLifetimes()).toEqual({
+      currentMs: 24 * 60 * 60 * 1000,
+      textMs: 7 * 24 * 60 * 60 * 1000,
+    });
+  });
+
+  it("convert configured hours, including part hours", () => {
+    expect(cacheLifetimes({ current: 0.25, text: 2 })).toEqual({
+      currentMs: 15 * 60 * 1000,
+      textMs: 2 * 60 * 60 * 1000,
+    });
+  });
+});
+
+describe("FetchTracker", () => {
+  it("reports nothing cached, and no spread, when empty or holding one live read", () => {
+    const tracker = new FetchTracker();
+    expect([tracker.oldestCached, tracker.spreadMs]).toEqual([undefined, 0]);
+    tracker.record(5000, false);
+    expect([tracker.oldestCached, tracker.spreadMs]).toEqual([undefined, 0]);
+  });
+
+  it("gives the oldest cached fetch time, ignoring live reads, and the spread of them all", () => {
+    const tracker = new FetchTracker();
+    tracker.record(9000, false);
+    tracker.record(4000, true);
+    tracker.record(2000, true);
+    tracker.record(3000, true);
+    tracker.record(1000, false);
+    expect(tracker.oldestCached).toBe(2000);
+    expect(tracker.spreadMs).toBe(8000);
+  });
+
+  it("absorbs another tracker's records", () => {
+    const live = new FetchTracker();
+    live.record(7000, false);
+    const cached = new FetchTracker();
+    cached.record(3000, true);
+    cached.record(6000, true);
+
+    const total = new FetchTracker();
+    total.record(5000, true);
+    total.absorb(live);
+    expect([total.oldestCached, total.spreadMs]).toEqual([5000, 2000]);
+    total.absorb(cached);
+    expect([total.oldestCached, total.spreadMs]).toEqual([3000, 4000]);
+    // Into a tracker with nothing cached, and from an empty one.
+    live.absorb(cached);
+    expect([live.oldestCached, live.spreadMs]).toEqual([3000, 4000]);
+    live.absorb(new FetchTracker());
+    expect([live.oldestCached, live.spreadMs]).toEqual([3000, 4000]);
   });
 });
 

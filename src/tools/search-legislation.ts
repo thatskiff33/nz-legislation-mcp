@@ -1,9 +1,11 @@
 /** search_legislation: search or browse works, mirroring the legislation.govt.nz search. */
 import { z } from "zod";
+import { FetchTracker } from "../api/cache.js";
 import { MAX_SEARCH_PER_PAGE, SearchParamsSchema } from "../domain/schemas.js";
 import { API_LIMITS } from "../domain/vocabulary.js";
 import {
   AGENCY_PILOT_NOTE,
+  cacheNotes,
   ClassificationShape,
   classificationFrom,
   defineTool,
@@ -48,8 +50,9 @@ export const searchLegislation = defineTool({
   inputSchema: SearchParamsSchema,
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
-  async run(args, { client }, signal) {
-    const response = await client.searchWorks(args, { signal });
+  async run(args, { client, now }, signal) {
+    const tracker = new FetchTracker();
+    const response = await client.searchWorks(args, { signal, fresh: args.refresh, tracker });
     const results = response.results.map((work) => {
       const version = work.latest_matching_version;
       return {
@@ -65,6 +68,7 @@ export const searchLegislation = defineTool({
     });
     const notes = [OFFICIAL_SOURCE_NOTE];
     if (results.some((r) => r.agency_pilot_record)) notes.push(AGENCY_PILOT_NOTE);
+    notes.push(...cacheNotes(tracker, now()));
     return {
       total: response.total,
       page: response.page,

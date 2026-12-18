@@ -4,7 +4,7 @@
  */
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import type { Input } from "./cli/terminal.js";
-import { createResponseCache } from "./api/cache.js";
+import { cacheLifetimes, createResponseCache } from "./api/cache.js";
 import { LegislationClient } from "./api/client.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
@@ -48,18 +48,30 @@ export function buildDeps(env: MainIo["env"], stderr: MainIo["stderr"]): ToolDep
     write: stderr,
   });
   const memory = config.cache === "memory";
+  const lifetimes = memory
+    ? cacheLifetimes({ current: config.cacheHours, text: config.cacheTextHours })
+    : undefined;
   const client = new LegislationClient({
     apiKey: config.apiKey,
     timeoutMs: config.timeoutMs,
     cache: memory ? createResponseCache() : undefined,
+    cacheLifetimes: lifetimes,
     logger,
   });
-  logger.info("starting", { server: SERVER_NAME, version: VERSION, cache: config.cache });
+  logger.info("starting", {
+    server: SERVER_NAME,
+    version: VERSION,
+    cache: config.cache,
+    // The lifetimes have no effect when the cache is off, so they are not logged then.
+    ...(memory ? { cacheHours: config.cacheHours, cacheTextHours: config.cacheTextHours } : {}),
+  });
   return {
     client,
     logger,
     today: todayInNewZealand,
+    now: Date.now,
     textCache: memory ? createTextCache() : undefined,
+    cacheLifetimes: lifetimes,
     xml: streamVersionXml,
   };
 }

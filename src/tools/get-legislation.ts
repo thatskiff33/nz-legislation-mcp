@@ -3,10 +3,12 @@
  * version of a work in force on a given date (default: today in New Zealand).
  */
 import { z } from "zod";
+import { FetchTracker } from "../api/cache.js";
 import type { VersionRecord } from "../api/client.js";
 import { ENDED_STATUSES, STAGE_TYPES } from "../domain/vocabulary.js";
 import {
   AGENCY_PILOT_NOTE,
+  cacheNotes,
   ClassificationShape,
   classificationFrom,
   defineTool,
@@ -107,12 +109,14 @@ export const getLegislation = defineTool({
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, deps, signal) {
-    const selected = await selectVersion(args, deps, signal);
+    const tracker = new FetchTracker();
+    const selected = await selectVersion(args, deps, signal, tracker);
     const newer = selected.isLatest === null ? null : !selected.isLatest;
-    return describe(
+    const output = describe(
       selected.record,
       { as_at: selected.asAt, is_latest: selected.isLatest, newer },
       [OFFICIAL_SOURCE_NOTE, ...selected.notes],
     );
+    return { ...output, notes: [...output.notes, ...cacheNotes(tracker, deps.now())] };
   },
 });

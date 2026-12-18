@@ -1,5 +1,6 @@
 /** get_table_of_contents: the structure of one version (parts, subparts, sections, schedules). */
 import { z } from "zod";
+import { FetchTracker } from "../api/cache.js";
 import {
   isWithin,
   normaliseLabel,
@@ -7,7 +8,14 @@ import {
   readLegislation,
   type OutlineEntry,
 } from "../text/document.js";
-import { cleanText, defineTool, permalink, PermalinkSchema, READ_ONLY_API_TOOL } from "./shared.js";
+import {
+  cacheNotes,
+  cleanText,
+  defineTool,
+  permalink,
+  PermalinkSchema,
+  READ_ONLY_API_TOOL,
+} from "./shared.js";
 import {
   bareLabel,
   describeEnclosing,
@@ -114,8 +122,10 @@ export const getTableOfContents = defineTool({
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, deps, signal) {
-    const selected = await selectVersion(args, deps, signal);
+    const tracker = new FetchTracker();
+    const selected = await selectVersion(args, deps, signal, tracker);
     const { record } = selected;
+    // The XML is downloaded on every call (it is not cached), so it is always a live read.
     const doc = await readLegislation(deps.xml(record.version_id, signal), { fullOutline: true });
     const notes = [...selected.notes];
 
@@ -213,7 +223,7 @@ export const getTableOfContents = defineTool({
       total_entries: doc.outline.length,
       truncated: chosen.length > MAX_ENTRIES,
       entries: chosen.slice(0, MAX_ENTRIES).map(toEntry),
-      notes,
+      notes: [...notes, ...cacheNotes(tracker, deps.now())],
     };
   },
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { cacheLifetimes } from "../../src/api/cache.js";
 import { compareVersions } from "../../src/tools/compare-versions.js";
 import {
   createTextCache,
@@ -9,7 +10,7 @@ import { getTableOfContents } from "../../src/tools/get-table-of-contents.js";
 import { ToolInputError } from "../../src/tools/shared.js";
 import { json } from "../api/fake-fetch.js";
 import { bigAct, loadXml } from "../text/xml.js";
-import { deps, signal, versionsPage } from "./harness.js";
+import { cachedDeps, deps, signal, testClock, versionsPage } from "./harness.js";
 
 const WORK = "act_public_1976_33";
 const V2014 = `${WORK}_en_2014-01-01`;
@@ -278,7 +279,7 @@ describe("get_provision_text", () => {
 
   it("does not keep text from a document that stopped being readable part-way", async () => {
     // The XML breaks inside the live section 5. What could be read is returned, but its text may
-    // be damaged or a later match missed, so it must not be kept for an hour.
+    // be damaged or a later provision with the same label missed, so it must not be kept.
     const broken =
       '<act><body><prov deletion-status="repealed"><label>5</label><heading>Old</heading></prov>' +
       "<prov><label>5</label><heading>New</heading><prov.body><<</prov.body></prov></body></act>";
@@ -294,10 +295,57 @@ describe("get_provision_text", () => {
     for (let i = 0; i < 2; i += 1) {
       const out = await getProvisionText.run({ version_id: id, section: "5" }, d, signal);
       expect(out.provision).toMatchObject({ label: "5", heading: "New", repealed: false });
-      expect(out.notes.join(" ")).toContain("could not be read to the end");
+      expect(out.notes).toContain(
+        "The official XML of this version could not be read to the end, so this text may be incomplete, or a later provision with the same label may have been missed. Try again, or check the version on legislation.govt.nz.",
+      );
+      expect(out.notes.join(" ")).not.toContain("match");
     }
     expect(downloads).toBe(2);
     expect(cache.size).toBe(0);
+  });
+
+  it("does not call a provision repealed on the strength of a document it could not finish", async () => {
+    // A repealed section 5, then the XML breaks: a live section 5 may follow, unread.
+    const repealed =
+      '<prov deletion-status="repealed"><label>5</label><heading>Old</heading></prov>';
+    const broken = `<act><body>${repealed}<prov><label>6</label><heading>Next</heading><prov.body><<</prov.body></prov></body></act>`;
+    const whole = `<act><body>${repealed}</body></act>`;
+    const id = "act_public_2099_9_en_2099-01-01";
+    const flat = "This provision has been repealed; only a marker remains in this version.";
+
+    const part = deps([versionRecord(id)], "x", { [id]: broken });
+    const out = await getProvisionText.run({ version_id: id, section: "5" }, part.deps, signal);
+    expect(out.provision).toMatchObject({ label: "5", heading: "Old", repealed: true });
+    expect(out.notes).not.toContain(flat);
+    expect(out.notes).toContain(
+      "The official XML of this version could not be read to the end. What was found is a repealed marker, but a live provision with the same label later in the document may have been missed, so do not rely on this provision being repealed. Try again, or check the version on legislation.govt.nz.",
+    );
+    expect(out.notes.join(" ")).not.toContain("match");
+
+    // Read to the end, the same marker is stated plainly, with no caveat.
+    const full = deps([versionRecord(id)], "x", { [id]: whole });
+    const sure = await getProvisionText.run({ version_id: id, section: "5" }, full.deps, signal);
+    expect(sure.provision.repealed).toBe(true);
+    expect(sure.notes).toContain(flat);
+    expect(sure.notes.join(" ")).not.toContain("could not be read to the end");
+  });
+
+  it("does not keep a read that did not find the provision", async () => {
+    let downloads = 0;
+    const base = deps([versionRecord(V2014), versionRecord(V2014)], "x", { [V2014]: WAITANGI });
+    const counting: typeof base.deps.xml = (versionId, s) => {
+      downloads += 1;
+      return base.deps.xml(versionId, s);
+    };
+    const cache = createTextCache();
+    const d = { ...base.deps, xml: counting, textCache: cache };
+    for (let i = 0; i < 2; i += 1) {
+      await expect(
+        getProvisionText.run({ version_id: V2014, section: "99" }, d, signal),
+      ).rejects.toThrow("section 99 was not found");
+    }
+    expect(cache.size).toBe(0);
+    expect(downloads).toBe(2);
   });
 
   it("reuses rendered text from the cache when paging", async () => {
@@ -340,6 +388,12 @@ describe("get_provision_text", () => {
 });
 
 describe("compare_versions", () => {
+  it("says in its description that same-date versions can be compared either way round", () => {
+    expect(compareVersions.description).toContain(
+      "Two versions with the same date can be compared by version_id, in either order.",
+    );
+  });
+
   const changed = WAITANGI.replace("This Act shall bind the Crown.", "This Act binds the Crown.");
 
   it("shows a line diff between two versions", async () => {
@@ -840,5 +894,251 @@ describe("the rendered-text cache", () => {
     expect(cache.size).toBe(15);
     expect(cache.get("39")).toBeDefined();
     expect(cache.get("0")).toBeUndefined();
+  });
+
+  it("keeps at most 50 renderings, dropping the least recently used", () => {
+    const cache = createTextCache();
+    const rendering = { title: "T", matches: [], found: null, text: "x", outline: [] };
+    for (let i = 0; i <= 50; i += 1) cache.set(String(i), rendering, 60_000);
+    expect(cache.size).toBe(50);
+    expect(cache.get("0")).toBeUndefined();
+    expect(cache.get("1")).toBeDefined();
+    expect(cache.get("50")).toBeDefined();
+  });
+
+  it("uses the clock it is given", () => {
+    const clock = testClock(1000);
+    const cache = createTextCache(clock.now);
+    cache.set("a", { title: "T", matches: [], found: null, text: "x", outline: [] }, 500);
+    expect(cache.read("a")?.storedAt).toBe(1000);
+    clock.at(1500);
+    expect(cache.read("a")).toBeUndefined();
+  });
+});
+
+describe("cached text says when it was fetched, and refresh replaces it", () => {
+  const T0 = Date.parse("2026-12-18T03:10:00Z"); // 18 December 2026 at 4:10 pm NZ time
+  const HOUR = 60 * 60_000;
+  const cacheNote = (when: string, age: string): string =>
+    `Some or all of this result came from this server's cache. The oldest part was fetched from PCO on ${when} NZ time (${age}). To ask PCO again, repeat the call with refresh: true.`;
+  const changed = WAITANGI.replace("This Act shall bind the Crown.", "This Act binds the Crown.");
+  const section = (label: string, more: object = {}) => ({
+    version_id: V2014,
+    section: label,
+    ...more,
+  });
+
+  it.each([
+    ["by default: 7 days", undefined, 7 * 24 * HOUR],
+    ["as configured: 2 hours", cacheLifetimes({ current: 1, text: 2 }), 2 * HOUR],
+    ["as configured: 400 hours", cacheLifetimes({ current: 1, text: 400 }), 400 * HOUR],
+  ])("keeps rendered text for the lifetime given, %s", async (_name, lifetimes, lifetimeMs) => {
+    const clock = testClock(T0);
+    const records = Array.from({ length: 3 }, () => versionRecord(V2014));
+    const { deps: d, downloads } = cachedDeps(records, clock.now, { [V2014]: WAITANGI }, lifetimes);
+    const first = await getProvisionText.run(section("2"), d, signal);
+    expect(downloads()).toBe(1);
+
+    clock.at(T0 + lifetimeMs - 1);
+    const kept = await getProvisionText.run(section("2"), d, signal);
+    expect(kept.text).toBe(first.text);
+    expect(kept.notes.join(" ")).toContain("fetched from PCO on 18 December 2026 at 4:10 pm");
+    expect(downloads()).toBe(1);
+
+    clock.at(T0 + lifetimeMs);
+    await getProvisionText.run(section("2"), d, signal);
+    expect(downloads()).toBe(2);
+  });
+
+  it("gives the fetch time of the oldest cached part, whichever part that is", async () => {
+    const clock = testClock(T0);
+    const {
+      deps: d,
+      fake,
+      downloads,
+    } = cachedDeps([versionRecord(V2014), versionRecord(V2014)], clock.now, { [V2014]: WAITANGI });
+    // 4:10 pm: the version record and section 2 are fetched.
+    const live = await getProvisionText.run(section("2"), d, signal);
+    expect(live.notes.join(" ")).not.toContain("cache");
+
+    // 6:10 pm: section 4 is fetched; the record is the cached one from 4:10 pm.
+    clock.at(T0 + 2 * HOUR);
+    const four = await getProvisionText.run(section("4"), d, signal);
+    expect(getProvisionText.outputSchema.parse(four)).toEqual(four);
+    expect(four.notes.at(-1)).toBe(cacheNote("18 December 2026 at 4:10 pm", "about 2 hours ago"));
+    expect(four.notes.filter((note) => note.includes("cache"))).toHaveLength(1);
+
+    // 7:10 pm: the record is fetched again, so it is now the newest part.
+    clock.at(T0 + 3 * HOUR);
+    await getProvisionText.run(section("2", { refresh: true }), d, signal);
+    expect(fake.calls).toHaveLength(2);
+    expect(downloads()).toBe(3);
+
+    // 8:10 pm: for section 4 the oldest part is its text (6:10 pm), not the record (7:10 pm).
+    clock.at(T0 + 4 * HOUR);
+    const again = await getProvisionText.run(section("4"), d, signal);
+    expect(again.notes.at(-1)).toBe(cacheNote("18 December 2026 at 6:10 pm", "about 2 hours ago"));
+    expect(fake.calls).toHaveLength(2);
+    expect(downloads()).toBe(3);
+  });
+
+  it("refresh reads the record and the text again, and keeps the new copies", async () => {
+    const clock = testClock(T0);
+    const documents = { [V2014]: changed };
+    const {
+      deps: d,
+      fake,
+      downloads,
+    } = cachedDeps([versionRecord(V2014), versionRecord(V2014)], clock.now, documents);
+    const first = await getProvisionText.run(section("2"), d, signal);
+    expect(first.text).toContain("This Act binds the Crown.");
+
+    // PCO corrects the version in place. The cached text does not show it.
+    documents[V2014] = WAITANGI;
+    clock.at(T0 + HOUR);
+    const cached = await getProvisionText.run(section("2"), d, signal);
+    expect(cached.text).toBe(first.text);
+    expect(cached.notes.at(-1)).toBe(cacheNote("18 December 2026 at 4:10 pm", "about 1 hour ago"));
+    expect([fake.calls.length, downloads()]).toEqual([1, 1]);
+
+    const refreshed = await getProvisionText.run(section("2", { refresh: true }), d, signal);
+    expect(refreshed.text).toContain("This Act shall bind the Crown.");
+    expect(refreshed.notes.join(" ")).not.toContain("cache");
+    expect([fake.calls.length, downloads()]).toEqual([2, 2]);
+
+    clock.at(T0 + 2 * HOUR);
+    const after = await getProvisionText.run(section("2"), d, signal);
+    expect(after.text).toBe(refreshed.text);
+    expect(after.notes.at(-1)).toBe(cacheNote("18 December 2026 at 5:10 pm", "about 1 hour ago"));
+    expect([fake.calls.length, downloads()]).toEqual([2, 2]);
+  });
+
+  it("does not carry refresh into the next page, which reuses the refreshed text", async () => {
+    const LONG = WAITANGI.replace("Observance of Waitangi Day", `Observance ${"x".repeat(3000)}`);
+    const clock = testClock(T0);
+    const {
+      deps: d,
+      fake,
+      downloads,
+    } = cachedDeps([versionRecord(V2014)], clock.now, {
+      [V2014]: LONG,
+    });
+    const first = await getProvisionText.run(
+      section("4", { max_chars: 1000, refresh: true }),
+      d,
+      signal,
+    );
+    expect(first.continue_with).toEqual({
+      version_id: V2014,
+      offset: 1000,
+      max_chars: 1000,
+      section: "4",
+    });
+    clock.at(T0 + 60_000);
+    const next = await getProvisionText.run(
+      getProvisionText.inputSchema.parse(first.continue_with),
+      d,
+      signal,
+    );
+    expect(next.offset).toBe(1000);
+    expect(next.notes.at(-1)).toBe(cacheNote("18 December 2026 at 4:10 pm", "about 1 minute ago"));
+    expect([fake.calls.length, downloads()]).toEqual([1, 1]);
+  });
+
+  it.each([
+    [
+      "is no longer found",
+      "<act><body><prov><label>9</label><heading>Other</heading><prov.body><subprov><label/><para><text>x</text></para></subprov></prov.body></prov></body></act>",
+    ],
+    [
+      "cannot be read to the end",
+      "<act><body><prov><label>2</label><heading>New</heading><prov.body><<</prov.body></prov></body></act>",
+    ],
+  ])("a refresh ends the cached copy even when the provision %s", async (_name, later) => {
+    const clock = testClock(T0);
+    const documents = { [V2014]: WAITANGI };
+    const { deps: d, downloads } = cachedDeps(
+      Array.from({ length: 2 }, () => versionRecord(V2014)),
+      clock.now,
+      documents,
+    );
+    await getProvisionText.run(section("2"), d, signal);
+    documents[V2014] = later;
+    // The refresh cannot be kept (not found, or part-read): its outcome is its own business.
+    await getProvisionText.run(section("2", { refresh: true }), d, signal).catch(() => undefined);
+    expect(downloads()).toBe(2);
+    // What matters is that the copy from before is not served afterwards.
+    documents[V2014] = WAITANGI;
+    const after = await getProvisionText.run(section("2"), d, signal);
+    expect(after.text).toContain("This Act shall bind the Crown.");
+    expect(downloads()).toBe(3);
+  });
+
+  it("compare_versions: notes cached lookups, and refresh asks again on both sides", async () => {
+    const clock = testClock(T0);
+    const page = json(versionsPage(WORK, ["2014-01-01", "2007-09-18"]));
+    const {
+      deps: d,
+      fake,
+      downloads,
+    } = cachedDeps(
+      [
+        page,
+        versionRecord(V2014),
+        page,
+        versionRecord(V2014),
+        versionRecord(V2007),
+        versionRecord(V2007),
+        page,
+      ],
+      clock.now,
+      { [V2007]: changed, [V2014]: WAITANGI },
+    );
+    const byDate = { work_id: WORK, section: "2", from_as_at: "2008-01-01", to_version_id: V2014 };
+    const live = await compareVersions.run(byDate, d, signal);
+    expect(live.notes.join(" ")).not.toContain("cache");
+    expect([fake.calls.length, downloads()]).toEqual([2, 2]);
+
+    clock.at(T0 + 5 * HOUR);
+    const cached = await compareVersions.run(byDate, d, signal);
+    expect(compareVersions.outputSchema.parse(cached)).toEqual(cached);
+    expect(cached.diff).toBe(live.diff);
+    expect(cached.notes.at(-1)).toBe(cacheNote("18 December 2026 at 4:10 pm", "about 5 hours ago"));
+    expect(cached.notes.filter((note) => note.includes("cache"))).toHaveLength(1);
+    // The lookups came from the cache; the XML of each side is always read again.
+    expect([fake.calls.length, downloads()]).toEqual([2, 4]);
+
+    const refreshed = await compareVersions.run({ ...byDate, refresh: true }, d, signal);
+    expect(refreshed.notes.join(" ")).not.toContain("cache");
+    expect(fake.calls).toHaveLength(4);
+
+    // The other way of naming each side: "from" by version_id, "to" by date.
+    const byId = { work_id: WORK, section: "2", from_version_id: V2007, to_as_at: "2020-01-01" };
+    await compareVersions.run(byId, d, signal);
+    expect(fake.calls).toHaveLength(5);
+    const again = await compareVersions.run({ ...byId, refresh: true }, d, signal);
+    expect(again.notes.join(" ")).not.toContain("cache");
+    expect(fake.calls).toHaveLength(7);
+  });
+
+  it("get_table_of_contents: notes a cached lookup, and refresh asks again", async () => {
+    const clock = testClock(T0);
+    const {
+      deps: d,
+      fake,
+      downloads,
+    } = cachedDeps([versionRecord(V2014), versionRecord(V2014)], clock.now, { [V2014]: WAITANGI });
+    const live = await getTableOfContents.run({ version_id: V2014 }, d, signal);
+    expect(live.notes).toEqual([]);
+
+    clock.at(T0 + 20 * HOUR);
+    const cached = await getTableOfContents.run({ version_id: V2014 }, d, signal);
+    expect(getTableOfContents.outputSchema.parse(cached)).toEqual(cached);
+    expect(cached.notes).toEqual([cacheNote("18 December 2026 at 4:10 pm", "about 20 hours ago")]);
+    expect([fake.calls.length, downloads()]).toEqual([1, 2]);
+
+    const refreshed = await getTableOfContents.run({ version_id: V2014, refresh: true }, d, signal);
+    expect(refreshed.notes).toEqual([]);
+    expect([fake.calls.length, downloads()]).toEqual([2, 3]);
   });
 });
