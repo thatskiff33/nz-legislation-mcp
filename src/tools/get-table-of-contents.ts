@@ -84,7 +84,7 @@ const EntrySchema = z.object({
       'Enclosing parts and subparts, e.g. ["Part 2", "Subpart 1"], to pass as part and subpart.',
     ),
   // Only the ID, not the two links built from it: a listing can have 500 entries, and the links
-  // would more than double it. get_provision_text returns both links for one provision.
+  // would about double its size (docs/api-notes.md). get_provision_text returns both links.
   provision_id: z
     .string()
     .nullable()
