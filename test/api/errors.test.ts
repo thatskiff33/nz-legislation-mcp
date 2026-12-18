@@ -38,7 +38,7 @@ describe("xmlErrors (the text download from the website)", () => {
 
   it("says what to do for a missing or oversized text", () => {
     expect(xmlErrors.notFound("v1", PAGE).message).toContain(
-      "use list_versions to pick another version",
+      "use list_versions with refresh: true to pick another version",
     );
     expect(xmlErrors.tooLarge(64 * 1024 * 1024, PAGE).message).toContain("64 MB safety limit");
     expect(xmlErrors.tooLarge(64 * 1024 * 1024, PAGE).message).toContain(

@@ -164,7 +164,7 @@ export const xmlErrors = {
   notFound: (versionId: string, page: string): ApiError =>
     new ApiError(
       "not_found",
-      `The text (XML) of ${versionId} was not found on ${WEBSITE} (404). It may not be published yet, or PCO may have republished the version under a slightly different ID (a letter added after the date): use list_versions to pick another version, or check the version's page: ${page}`,
+      `The text (XML) of ${versionId} was not found on ${WEBSITE} (404). It may not be published yet, or PCO may have republished the version under a slightly different ID (a letter added after the date): use list_versions with refresh: true to pick another version, or check the version's page: ${page}`,
       false,
       404,
     ),

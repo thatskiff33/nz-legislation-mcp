@@ -4,8 +4,10 @@
  * Caching is on by default (LEGISLATION_NZ_CACHE=off turns it off). It is held in this process
  * only: nothing is written to disk or shared with another process, and it is gone when the
  * process stops. In HTTP mode the one process, and so the one cache, serves every account the
- * operator admits. PCO confirmed by email on 17 December 2026 that it has no concerns with
- * caching responses (docs/api-notes.md, issue #3). Entries are never revalidated: they are
+ * operator admits. PCO replied by email on 17 December 2026 that it has no concerns with
+ * caching responses. That reply was to a shorter-lived, opt-in proposal: the default and the
+ * lifetimes are this project's own choices (docs/api-notes.md, issue #3). Entries are never
+ * revalidated: they are
  * served for up to their lifetime, so a result can be that much older than the live API. Each
  * entry remembers when it was stored, so a result can say how old its oldest cached part is.
  *
@@ -40,15 +42,15 @@ export interface CacheLifetimes {
    */
   readonly currentMs: number;
   /**
-   * "Fixed text": provision text rendered from one dated version's XML. It changes only if
-   * PCO corrects that version in place.
+   * "Fixed text": provision text rendered from one dated version's XML. It is expected to change
+   * only if PCO corrects that version in place.
    */
   readonly textMs: number;
 }
 
 /**
  * Default lifetimes in hours, and the one place they are defined (owner decision, 18 December
- * 2026: legislation changes rarely, so results are kept for longer). LEGISLATION_NZ_CACHE_HOURS
+ * 2026: any one Act changes rarely, so results are kept for longer). LEGISLATION_NZ_CACHE_HOURS
  * and LEGISLATION_NZ_CACHE_TEXT_HOURS override them (src/config.ts). The API is a live view that
  * changes through the day as legislation is published, so a lifetime is also the longest a
  * result can lag it.

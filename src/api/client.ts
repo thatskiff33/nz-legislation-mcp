@@ -92,7 +92,7 @@ export interface ClientOptions {
  * after the date, and the ID without the letter then stops working. See docs/api-notes.md.
  */
 const VERSION_NOT_FOUND_HINT =
-  " If this version_id worked before, PCO may have republished the version under a slightly different ID (a letter added after the date, such as 2025-11-27B): list_versions shows the current IDs.";
+  " If this version_id worked before, PCO may have republished the version under a slightly different ID (a letter added after the date, such as 2025-11-27B): list_versions with refresh: true shows the current IDs.";
 
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 const DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024;

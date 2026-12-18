@@ -162,7 +162,7 @@ describe("status handling", () => {
     const { c } = client([status(404), status(404)]);
     const version = await expectApiError(c.getVersion(VERSION_ID), "not_found");
     expect(version.message).toContain("republished the version under a slightly different ID");
-    expect(version.message).toContain("list_versions shows the current IDs");
+    expect(version.message).toContain("list_versions with refresh: true shows the current IDs");
     // Only a version_id can gain a letter: other 404s carry no such hint.
     const work = await expectApiError(
       c.listVersions({ work_id: "act_public_1900_1" }),

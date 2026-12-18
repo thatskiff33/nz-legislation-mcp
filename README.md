@@ -111,34 +111,37 @@ quota, the server keeps results in its own memory and reuses them:
 | Search results, the list of versions of a work, and the record of one dated version | 24 hours            | `LEGISLATION_NZ_CACHE_HOURS`      |
 | Provision text read from one dated version                                          | 7 days              | `LEGISLATION_NZ_CACHE_TEXT_HOURS` |
 
-Legislation changes rarely, so results are kept for longer instead of being fetched again each
-time. The cost is freshness. Within those times the server answers from memory without asking
+Any one Act changes rarely, so results are kept for hours or days instead of being fetched
+again each time. The cost is freshness. Within those times the server answers from memory without asking
 the API again. After PCO publishes a new version, the server can keep calling the old one the
 latest for up to 24 hours (by default), and a correction to an existing version may not show in
 its text for up to 7 days, unless a refresh is asked for.
 
 - Results say when they were fetched. When any part of a result came from the cache, a note in
   the result gives the date and time (New Zealand time) that the oldest part was fetched from
-  PCO, and roughly how long ago that was. A result with no such note used no kept copy.
+  PCO, and roughly how long ago that was. A result with no such note used no kept copy (error messages carry no note).
 - You can ask for a refresh. Every tool that reads legislation accepts `refresh: true`, which
   asks PCO again and replaces the kept copy. Ask your assistant to refresh when it matters
   whether something was published recently, or check
-  [legislation.govt.nz](https://www.legislation.govt.nz). Text attached as a resource always
-  uses the kept copy.
+  [legislation.govt.nz](https://www.legislation.govt.nz). Text attached as a resource cannot
+  ask for a refresh, so it uses a kept copy when there is one.
 - You can change the lifetimes. Set `LEGISLATION_NZ_CACHE_HOURS` or
   `LEGISLATION_NZ_CACHE_TEXT_HOURS`, where you configure the server, to a number of hours
   greater than 0 and at most 8760 (one year). Decimals are allowed: `0.25` is 15 minutes.
 - To turn the cache off, set `LEGISLATION_NZ_CACHE=off`. Each request then goes to the API, and
-  each page of a long provision downloads the whole document again. The two lifetime settings
+  each page of a long provision downloads the document again. The two lifetime settings
   then have no effect.
 - The cache lives only in the memory of the running server, on your own device or your own
   server. Nothing is written to disk or sent anywhere else, and it is emptied when the server
   stops. A self-hosted endpoint has one cache, used by every account you let in (which should
   be only you, because the API key is personal).
-- PCO confirmed by email on 17 December 2026 that it has no concerns with caching responses,
+- PCO replied by email on 17 December 2026 that it has no concerns with caching responses,
   technically or under the API terms of use, and that how much to cache is this project's call.
-  The lifetimes above are this project's own choice, made by its owner on 18 December 2026.
-  See [docs/api-notes.md](docs/api-notes.md).
+  That reply was to a proposal for an optional cache, off by default and not shared between
+  users, kept for up to 1 hour (10 minutes for searches). Having the cache on by default, the
+  24-hour and 7-day lifetimes, and one cache per self-hosted endpoint are this project's own
+  choices, made by its owner on 18 December 2026, after that reply. See
+  [docs/api-notes.md](docs/api-notes.md).
 
 ## Security and privacy
 
