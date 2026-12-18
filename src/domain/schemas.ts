@@ -11,7 +11,7 @@
  * separately by contract tests against the live API.
  */
 import { z } from "zod";
-import { parseVersionId, parseWorkId } from "./ids.js";
+import { parseProvisionId, parseVersionId, parseWorkId } from "./ids.js";
 import {
   ACT_STATUSES,
   ACT_TYPES,
@@ -102,6 +102,15 @@ export const VersionIdSchema = z
   .describe(
     "Version identifier from get_legislation or list_versions, e.g. act_public_2007_97_en_2025-05-29.",
   );
+
+/** A DLM or LMS ID as tool input. Surrounding spaces are trimmed; the case must be exact. */
+export const ProvisionIdSchema = z
+  .string()
+  .trim()
+  .superRefine((value, ctx) => {
+    const result = parseProvisionId(value);
+    if (!result.ok) ctx.addIssue({ code: "custom", message: result.error });
+  });
 
 // ---------------------------------------------------------------------------
 // Search input schema
