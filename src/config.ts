@@ -26,8 +26,8 @@ export type LogLevel = (typeof LOG_LEVELS)[number];
 
 /**
  * Response caching modes. `memory` (the default) keeps results in this process only, for the
- * lifetimes below; `off` asks the API every time. PCO replied by email on 17 December 2026
- * that it has no concerns with caching responses; the default and the lifetimes are this
+ * lifetimes below; `off` asks the API every time. PCO's reply of 17 December 2026 raised
+ * no concerns with API responses being cached; the default and the lifetimes are this
  * project's own choices (docs/api-notes.md, issue #3).
  */
 const CACHE_MODES = ["off", "memory"] as const;

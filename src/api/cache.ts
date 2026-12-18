@@ -4,8 +4,8 @@
  * Caching is on by default (LEGISLATION_NZ_CACHE=off turns it off). It is held in this process
  * only: nothing is written to disk or shared with another process, and it is gone when the
  * process stops. In HTTP mode the one process, and so the one cache, serves every account the
- * operator admits. PCO replied by email on 17 December 2026 that it has no concerns with
- * caching responses. That reply was to a shorter-lived, opt-in proposal: the default and the
+ * operator admits. PCO's reply of 17 December 2026 raised no concerns with API responses being
+ * cached. That reply was to a shorter-lived, opt-in proposal: the default and the
  * lifetimes are this project's own choices (docs/api-notes.md, issue #3). Entries are never
  * revalidated: they are
  * served for up to their lifetime, so a result can be that much older than the live API. Each
