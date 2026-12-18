@@ -112,10 +112,11 @@ async function readCached(
       includeHistory: args.include_history === true,
     });
   } catch (error) {
-    // The website says this version's text no longer exists (404): a rendering kept from
-    // before must not outlive that answer. As with an API 404, only a refresh can find one
-    // here: an ordinary read that got this far had no kept rendering.
-    if (error instanceof ApiError && error.kind === "not_found") deps.textCache?.delete(key);
+    // A refresh that the website answers with 404 (this version's text no longer exists)
+    // ends the rendering it was asked to replace. An ordinary read does not delete: it had
+    // no kept rendering when it started, and one stored since then is another call's.
+    if (refresh && error instanceof ApiError && error.kind === "not_found")
+      deps.textCache?.delete(key);
     throw error;
   }
   // Keep only what later pages need (not the outline of a successful read).

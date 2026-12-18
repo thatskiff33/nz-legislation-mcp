@@ -90,7 +90,8 @@ export function cacheLifetimes(
  * list): when it was fetched (the time it arrived for one that came from the network, the time
  * it was stored for one that came from a cache) and its mark.
  *
- * `started` is the mark at which the work began. A response with an earlier mark came from a
+ * `started` is the mark the work is judged from: the start of the tool call, including for a
+ * read of a version list within it. A response with an earlier mark came from a
  * cache. One with a later mark was fetched for this work, even if a later step read it back
  * from the cache, so it is never counted as cached.
  */

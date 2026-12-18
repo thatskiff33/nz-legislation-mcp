@@ -698,6 +698,30 @@ describe("coalescing and caching", () => {
     expect(fake.calls).toHaveLength(1);
   });
 
+  it("counts a request joined while in flight as fetched for the joining call", async () => {
+    let release: (r: Response) => void = () => undefined;
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const fetchFn = vi.fn(() => pending) as unknown as typeof fetch;
+    const c = new LegislationClient({
+      apiKey: new Secret(KEY),
+      timeoutMs: 5000,
+      fetch: fetchFn,
+      cache: new MemoryCache(10),
+    });
+    // The first caller starts the request. A refresh that starts later joins it.
+    const first = c.getVersion(VERSION_ID);
+    const tracker = new FetchTracker();
+    const joined = c.getVersion(VERSION_ID, { storedAfter: tracker.started, tracker });
+    release(json(fixture("version-latest"))());
+    await Promise.all([first, joined]);
+    // The response arrived after the refresh began, so it is not an old copy: no second
+    // request, and nothing reported as cached.
+    expect(fetchFn).toHaveBeenCalledOnce();
+    expect(tracker.oldestCached).toBeUndefined();
+  });
+
   it("gives every caller of one shared request the same fetch time and mark", async () => {
     // The clock moves on every reading, so two separate readings would differ.
     let now = 5000;

@@ -124,9 +124,10 @@ interface Scan {
  *
  * A first read stops at the first failed check, and the caller reads again (`final`): see
  * selectVersion. A final read uses no page from before the tool call, so only its totals can
- * fail; it carries on regardless and reports a mismatch. What is left undetected: a change that leaves the total the same (one
- * version added and another deleted) between two pages fetched live, or between a cached page
- * and a live one fetched within MAX_PAGE_SKEW_MS of each other.
+ * fail; it carries on regardless and reports a mismatch. What is left undetected: a change
+ * that leaves the total the same (one version added and another deleted) between two pages
+ * fetched live, or between a cached page and a live one fetched within MAX_PAGE_SKEW_MS of
+ * each other.
  */
 async function scanHistory(
   workId: string,
