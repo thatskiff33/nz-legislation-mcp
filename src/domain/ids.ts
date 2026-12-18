@@ -6,6 +6,20 @@
  *
  * Segments never contain underscores, so `_` is a safe separator. Agency-harvested records
  * carry a `~` prefix on year, number and/or date: those values are provisional and may change.
+ *
+ * The suffix is one or more letters, added to keep IDs unique when two versions share a date at
+ * the moment one is added (PCO email, 17 December 2026). Our design choice from that: a letter
+ * is never read as an order in time, or as a sign that another version shares the date. In a
+ * check of one Act on 18 December 2026, 11 of 12 lettered versions were the only version of
+ * their date. See docs/api-notes.md.
+ *
+ *   provision_id = DLM or LMS, then 1 to 12 digits              e.g. DLM1512304, LMS268933
+ *
+ * The `id` that PCO's XML gives an element: here, a provision, part, subpart or schedule. PCO
+ * said (email, 17 December 2026, summarised) that a DLM ID is stable across versions and unique
+ * across the whole corpus, that newer IDs may start with LMS, that IDs are given to provisions
+ * and to other elements (parts, schedules and a document's root element are examples) when
+ * they are first created, and that an element keeps its ID for its lifetime, across versions. See docs/api-notes.md.
  */
 import {
   ID_LANGUAGE,
@@ -26,12 +40,19 @@ const ID_TYPES = Object.values(ID_TYPE_BY_LEGISLATION_TYPE);
 
 // Segment grammars (ASCII only). Number: digits, optional capital letter, optional hyphen and
 // short capital/digit tail (docs example "96-B"). Date: ISO date plus up to 8 capital letters
-// distinguishing several versions on one day (docs: "one or more letters").
+// that keep IDs unique (docs: "one or more letters").
 const YEAR_RE = /^~?\d{4}$/;
 const NUMBER_RE = /^~?\d{1,7}[A-Z]?(?:-[A-Z0-9]{1,4})?$/;
 const DATE_RE = /^~?\d{4}-\d{2}-\d{2}[A-Z]{0,8}$/;
 
-/** Brand: only this module's parsers can produce a WorkId or VersionId. */
+/**
+ * The one format of a DLM or LMS ID. Capital letters only, like the other identifiers here: the
+ * IDs are upper case in PCO's XML and in the website's anchors, and a lower-case form is refused,
+ * not guessed at.
+ */
+const PROVISION_ID_RE = /^(?:DLM|LMS)\d{1,12}$/;
+
+/** Brand: only this module's parsers can produce a WorkId, a VersionId or a ProvisionId. */
 declare const parsed: unique symbol;
 
 export interface WorkId {
@@ -52,13 +73,16 @@ export interface VersionId {
   readonly language: typeof ID_LANGUAGE;
   /** Calendar date of the version (YYYY-MM-DD), without `~` or suffix. */
   readonly date: string;
-  /** Letters distinguishing several versions on the same date, e.g. `B`. Empty if none. */
+  /** Letters that keep the ID unique, e.g. `B`. Empty if none. Not an order within the day. */
   readonly suffix: string;
   /** True when the date segment itself carries a `~` (provisional) prefix. */
   readonly dateProvisional: boolean;
   /** True when the work or the date segment is provisional. */
   readonly provisional: boolean;
 }
+
+/** A DLM or LMS ID that has passed {@link parseProvisionId}. */
+export type ProvisionId = string & { readonly [parsed]: true };
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -159,6 +183,18 @@ export function parseVersionId(input: string): ParseResult<VersionId> {
 }
 
 /**
+ * Parses a DLM or LMS ID (`provision_id`). Never throws. The error does not repeat the input.
+ */
+export function parseProvisionId(input: string): ParseResult<ProvisionId> {
+  if (!PROVISION_ID_RE.test(input)) {
+    return fail(
+      "provision_id must be DLM or LMS (capital letters) followed by 1 to 12 digits, e.g. DLM1512304.",
+    );
+  }
+  return { ok: true, value: input as ProvisionId };
+}
+
+/**
  * Formats a work identifier. Inverse of {@link parseWorkId}.
  *
  * @internal Exported for tests.
@@ -190,7 +226,38 @@ export type WebsiteFormat = "html" | "pdf" | "xml";
  */
 export function websiteUrl(version: VersionId, format: WebsiteFormat): string | undefined {
   if (version.provisional) return undefined;
-  const { type, subtype, year, number } = version.work;
-  const base = `${WEBSITE_ORIGIN}/${type}/${subtype}/${year}/${number}/${version.language}/${version.date}${version.suffix}`;
+  const base = `${workUrl(version)}/${version.date}${version.suffix}`;
   return format === "html" ? `${base}/` : `${base}.${format}`;
+}
+
+/** The legislation.govt.nz address of a version's work, up to and including the language. */
+function workUrl(version: VersionId): string {
+  const { type, subtype, year, number } = version.work;
+  return `${WEBSITE_ORIGIN}/${type}/${subtype}/${year}/${number}/${version.language}`;
+}
+
+/** The two website links to one provision (or part, subpart or schedule) of a version. */
+export interface ProvisionUrls {
+  /** The dated page of the version that was read, at this provision's anchor. */
+  readonly dated: string;
+  /** The website's "latest" address for this ID. */
+  readonly latest: string;
+}
+
+/**
+ * Builds the legislation.govt.nz links to a provision from its DLM or LMS ID. Both are built from
+ * parsed identifiers only.
+ *
+ *  - `dated`: the version's dated page ({@link websiteUrl}) with `#{id}`. The dated pages
+ *    checked carried the IDs as anchors (18 and 19 December 2026).
+ *  - `latest`: `.../{language}/latest/{id}`. PCO said (email, 17 December 2026) that the website
+ *    redirects an ID appended to a document address to the latest version that contains it. It
+ *    is not tied to one dated version. The server never requests it: it is for a reader's browser.
+ *
+ * Returns `undefined` for provisional (agency-harvested) identifiers, as {@link websiteUrl} does.
+ */
+export function provisionUrls(version: VersionId, id: ProvisionId): ProvisionUrls | undefined {
+  const page = websiteUrl(version, "html");
+  if (page === undefined) return undefined;
+  return { dated: `${page}#${id}`, latest: `${workUrl(version)}/latest/${id}` };
 }

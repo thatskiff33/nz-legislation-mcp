@@ -1,9 +1,14 @@
-/** get_provision_text: the text of one section, schedule clause or schedule. */
+/**
+ * get_provision_text: the text of one section, schedule clause or schedule, chosen by label, or
+ * of one section, clause, schedule, part or subpart chosen by its DLM or LMS ID.
+ */
 import { z } from "zod";
-import { MemoryCache } from "../api/cache.js";
+import { cacheLifetimes, FetchTracker, MemoryCache, nextMark } from "../api/cache.js";
+import { ApiError } from "../api/errors.js";
 import { readLegislation, type ReadResult } from "../text/document.js";
 import { pageBounds } from "../text/slice.js";
 import {
+  cacheNotes,
   cleanText,
   defineTool,
   permalink,
@@ -17,10 +22,14 @@ import {
   describeTarget,
   scopeHint,
   duplicatesNote,
+  idNotFound,
   provisionInfo,
   ProvisionInfoSchema,
   ProvisionShape,
+  refineProvision,
+  selectorOf,
   suggestLabels,
+  type Selector,
   TEXT_SOURCE_NOTE,
   versionInfo,
   VersionInfoShape,
@@ -28,12 +37,10 @@ import {
 import { refineSelector, selectVersion, VersionSelectorShape } from "./versions.js";
 
 const DEFAULT_MAX_CHARS = 15_000;
-/** How long rendered text is kept when the optional cache is enabled. */
-const TEXT_CACHE_TTL_MS = 60 * 60 * 1000;
-/** Most rendered documents kept when the optional cache is enabled. */
+/** Most rendered provisions kept by the text cache. */
 const TEXT_CACHE_MAX_ENTRIES = 50;
 /**
- * Total size budget for the optional text cache, in UTF-16 code units (about 2 bytes each, so
+ * Total size budget for the text cache, in UTF-16 code units (about 2 bytes each, so
  * at most about 64 MB of text, less for plain ASCII). One rendered document can be up to
  * 2,000,000 characters.
  *
@@ -48,9 +55,9 @@ function renderedWeight(value: unknown): number {
   return String(rendered.text).length + rendered.title.length + rendered.matches.length * 256;
 }
 
-/** The optional rendered-text cache, bounded by entry count and by total size. */
-export function createTextCache(): MemoryCache {
-  return new MemoryCache(TEXT_CACHE_MAX_ENTRIES, Date.now, {
+/** The rendered-text cache, bounded by entry count and by total size. */
+export function createTextCache(now: () => number = Date.now): MemoryCache {
+  return new MemoryCache(TEXT_CACHE_MAX_ENTRIES, now, {
     maxWeight: TEXT_CACHE_MAX_CHARS,
     weigh: renderedWeight,
   });
@@ -62,57 +69,104 @@ interface Rendered {
   readonly found: ReadResult["found"];
   readonly text: ReadResult["text"];
   readonly outline: ReadResult["outline"];
+  readonly incomplete: ReadResult["incomplete"];
 }
 
 /**
- * Reads (or, with the optional cache enabled, reuses) the rendered provision, so paging
+ * Reads (or, unless the cache is off, reuses) the rendered provision, so paging
  * through a long provision does not download the whole document again for every page.
+ * With `args.refresh` a rendering cached before this tool call started is not used, and the
+ * new one replaces it. The tracker records when the rendering used was made: now, or when the
+ * cached one was stored.
  */
 async function readCached(
   deps: ToolDeps,
   versionId: string,
-  args: {
-    section?: string | undefined;
-    schedule?: string | undefined;
-    part?: string | undefined;
-    subpart?: string | undefined;
-    include_history?: boolean | undefined;
-  },
+  selector: Selector,
+  args: { include_history?: boolean | undefined; refresh?: boolean | undefined },
   signal: AbortSignal,
+  tracker: FetchTracker,
 ): Promise<Rendered> {
-  const key = JSON.stringify([
-    versionId,
-    args.section,
-    args.schedule,
-    args.part,
-    args.subpart,
-    args.include_history === true,
-  ]);
-  const cached = deps.textCache?.get(key) as Rendered | undefined;
-  if (cached !== undefined) return cached;
-  const doc = await readLegislation(deps.xml(versionId, signal), {
-    target: {
-      section: args.section,
-      schedule: args.schedule,
-      part: args.part,
-      subpart: args.subpart,
-    },
-    includeHistory: args.include_history === true,
-  });
+  // The key is the version and the whole target (labels, or the one ID), so a rendering chosen
+  // by ID and one chosen by label are kept apart, and neither can be served for the other.
+  const key = JSON.stringify([versionId, selector.target, args.include_history === true]);
+  const refresh = args.refresh === true;
+  const cached = deps.textCache?.read(key, refresh ? tracker.started : undefined);
+  if (cached !== undefined) {
+    tracker.record(cached.storedAt, cached.mark);
+    return cached.value as Rendered;
+  }
+  let doc: ReadResult;
+  try {
+    doc = await readLegislation(deps.xml(versionId, signal), {
+      target: selector.target,
+      includeHistory: args.include_history === true,
+    });
+  } catch (error) {
+    // A refresh that the website answers with 404 (this version's text no longer exists)
+    // ends the rendering it was asked to replace. An ordinary read does not delete: it had
+    // no kept rendering when it started, and one stored since then is another call's.
+    if (refresh && error instanceof ApiError && error.kind === "not_found")
+      deps.textCache?.delete(key);
+    throw error;
+  }
   // Keep only what later pages need (not the outline of a successful read).
   // Duplicate matches keep their entry (for the note) but not their text, which can be large.
   const rendered: Rendered =
     doc.found === null
       ? doc
       : { ...doc, outline: [], matches: doc.matches.map((m) => ({ entry: m.entry, text: "" })) };
-  if (doc.found !== null) deps.textCache?.set(key, rendered, TEXT_CACHE_TTL_MS);
+  tracker.record(deps.now(), nextMark());
+  // A provision that was not found is not kept, and nor is a read that failed part-way: it may
+  // have missed a later, live provision with the same label.
+  if (doc.found !== null && !doc.incomplete) {
+    // The lifetime comes from configuration, with the defaults where none was given.
+    const { textMs } = deps.cacheLifetimes ?? cacheLifetimes();
+    deps.textCache?.set(key, rendered, textMs);
+  } else if (refresh) {
+    // A refresh that cannot be kept still ends the copy it was asked to replace.
+    deps.textCache?.delete(key);
+  }
   return rendered;
+}
+
+/**
+ * The note for a repealed match. A repealed section is a marker with no text. A repealed part,
+ * subpart or schedule can still hold text, so it is only said to be marked repealed.
+ */
+function repealedNote(kind: "section" | "schedule" | "part" | "subpart"): string {
+  return kind === "section"
+    ? "This provision has been repealed; only a marker remains in this version."
+    : `This ${kind} is marked repealed.`;
+}
+
+/**
+ * The warning for text from XML that stopped being readable part-way. By label, a later
+ * provision with the same label may have been missed. By ID that cannot happen (one element has
+ * the ID), so the warning is about the text only.
+ */
+function incompleteNote(selector: Selector, repealed: boolean): string {
+  if (selector.id !== undefined) {
+    return "The official XML of this version could not be read to the end, so this text may be incomplete. Try again, or check the version on legislation.govt.nz.";
+  }
+  return repealed
+    ? "The official XML of this version could not be read to the end. What was found is a repealed marker, but a live provision with the same label later in the document may have been missed, so do not rely on this provision being repealed. Try again, or check the version on legislation.govt.nz."
+    : "The official XML of this version could not be read to the end, so this text may be incomplete, or a later provision with the same label may have been missed. Try again, or check the version on legislation.govt.nz.";
 }
 
 function nonNull<T>(value: T | null): T[] {
   return value === null ? [] : [value];
 }
 const MAX_MAX_CHARS = 50_000;
+
+/**
+ * How a reader can tell that two pages were cut from different renderings (a refresh by
+ * another call, an expired or evicted copy, or no cache, between the pages).
+ *
+ * @internal Exported for tests.
+ */
+export const SAME_TOTAL_HINT =
+  "total_chars is the same on every page of one reading: if it changes between pages, the text has changed, so start again from offset 0.";
 
 const InputSchema = z
   .strictObject({
@@ -140,9 +194,7 @@ const InputSchema = z
   })
   .superRefine((args, ctx) => {
     refineSelector(args, ctx);
-    if (args.section === undefined && args.schedule === undefined) {
-      ctx.addIssue({ code: "custom", message: "Provide section, schedule, or both." });
-    }
+    refineProvision(args, ctx);
   });
 
 const OutputSchema = z.object({
@@ -166,13 +218,19 @@ const OutputSchema = z.object({
       schedule: z.string().optional(),
       part: z.string().optional(),
       subpart: z.string().optional(),
+      provision_id: z.string().optional(),
       include_history: z.boolean().optional(),
     })
     .nullable()
     .describe(
-      "Arguments for the next page: pass exactly these (version_id in place of work_id and as_at), so every page comes from the same version and the same provision. Null at the end.",
+      `Arguments for the next page: pass exactly these (version_id in place of work_id and as_at), so every page comes from the same version and the same provision. Null at the end. ${SAME_TOTAL_HINT}`,
     ),
-  total_chars: z.number().int(),
+  total_chars: z
+    .number()
+    .int()
+    .describe(
+      "Length of the whole provision text, in characters. The same on every page of one reading.",
+    ),
   notes: z.array(z.string()),
 });
 
@@ -180,19 +238,28 @@ export const getProvisionText = defineTool({
   name: "get_provision_text",
   title: "Text of a provision",
   description: [
-    "Get the text of one section, a clause in a schedule, or a whole schedule, from the official XML.",
+    "Get the text of one section, a clause in a schedule, or a whole schedule (or, by its ID, a whole part or subpart) from the official XML.",
     "Choose the version with work_id (+ as_at, default today in New Zealand) or version_id. Labels come from get_table_of_contents.",
+    "In place of the labels you can give provision_id (a DLM or LMS ID from get_table_of_contents or an earlier result): it picks one provision exactly, also where a label repeats, and can select a whole part or subpart.",
+    "The result's provision gives that ID with two links: provision_permalink (dated: cite this) and latest_url (an address that PCO says the website redirects to the newest version that contains the provision).",
     "Long text is paged: continue with the continue_with arguments from the previous page, so all pages come from one version and provision (or raise max_chars for very long provisions such as definitions sections).",
+    SAME_TOTAL_HINT,
     "Repealed provisions are marked [Repealed]; quoted words appear in quotation marks.",
   ].join(" "),
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
   annotations: READ_ONLY_API_TOOL,
   async run(args, deps, signal) {
-    const selected = await selectVersion(args, deps, signal);
+    // Before any request: an ID that is not in the ID format is refused here too.
+    const selector = selectorOf(args);
+    const tracker = new FetchTracker();
+    const selected = await selectVersion(args, deps, signal, tracker);
     const { record } = selected;
-    const doc = await readCached(deps, record.version_id, args, signal);
+    const doc = await readCached(deps, record.version_id, selector, args, signal, tracker);
     if (doc.found === null || doc.text === null) {
+      if (selector.id !== undefined) {
+        throw new ToolInputError(idNotFound(selector.id, [record.version_id]));
+      }
       const what = describeTarget(args.section, args.schedule);
       const scoped = args.part !== undefined || args.subpart !== undefined;
       const where = scoped ? ` within ${describeScope(args.part, args.subpart)}` : "";
@@ -212,20 +279,27 @@ export const getProvisionText = defineTool({
       ...versionInfo(record),
       title: cleanText(doc.title === "" ? record.title : doc.title),
       permalink: permalink(record.version_id),
-      provision: provisionInfo(doc.found),
+      provision: provisionInfo(doc.found, record.version_id),
       text: doc.text.slice(offset, end),
       offset,
       next_offset: end < doc.text.length ? end : null,
+      // refresh is not carried forward: the next page should reuse this rendering, not
+      // download the whole document again.
       continue_with:
         end < doc.text.length
           ? {
               version_id: record.version_id,
               offset: end,
               max_chars: maxChars,
-              ...(args.section === undefined ? {} : { section: args.section }),
-              ...(args.schedule === undefined ? {} : { schedule: args.schedule }),
-              ...(args.part === undefined ? {} : { part: args.part }),
-              ...(args.subpart === undefined ? {} : { subpart: args.subpart }),
+              // The same selector as this page: the ID alone, or the labels.
+              ...(selector.id === undefined
+                ? {
+                    ...(args.section === undefined ? {} : { section: args.section }),
+                    ...(args.schedule === undefined ? {} : { schedule: args.schedule }),
+                    ...(args.part === undefined ? {} : { part: args.part }),
+                    ...(args.subpart === undefined ? {} : { subpart: args.subpart }),
+                  }
+                : { provision_id: selector.id }),
               ...(args.include_history === true ? { include_history: true } : {}),
             }
           : null,
@@ -233,10 +307,13 @@ export const getProvisionText = defineTool({
       notes: [
         TEXT_SOURCE_NOTE,
         ...selected.notes,
-        ...(doc.found.repealed
-          ? ["This provision has been repealed; only a marker remains in this version."]
+        // After a part-read by label, "repealed" is not stated flatly: the marker may not be the
+        // whole story. By ID it is: the marker is on the one element that has the ID.
+        ...(doc.found.repealed && (!doc.incomplete || selector.id !== undefined)
+          ? [repealedNote(doc.found.kind)]
           : []),
         ...nonNull(duplicatesNote(doc.matches, doc.found)),
+        ...(doc.incomplete ? [incompleteNote(selector, doc.found.repealed)] : []),
         // A later page chosen by date could come from a newer version than the first page.
         ...(offset > 0 && args.version_id === undefined
           ? [
@@ -245,6 +322,14 @@ export const getProvisionText = defineTool({
                 : `This page was chosen by date (${record.version_id}); check it matches your first page's version_id.`,
             ]
           : []),
+        // A refreshed later page is cut from a new rendering, which may not be the one the
+        // earlier pages were cut from.
+        ...(args.refresh === true && offset > 0
+          ? [
+              "This page was read from a fresh copy of the provision (refresh: true), which may not be the copy the earlier page came from. If total_chars differs from the earlier page, the text has changed: start again from offset 0.",
+            ]
+          : []),
+        ...cacheNotes(tracker, deps.now()),
       ],
     };
   },

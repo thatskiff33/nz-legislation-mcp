@@ -38,7 +38,7 @@ describe("loadConfig", () => {
     const c = loadConfig({ [ENV.apiKey]: `  ${KEY}\n` }, noFile);
     expect(c.apiKey.reveal()).toBe(KEY);
     expect(c.keySource).toBe(`the environment variable ${ENV.apiKey}`);
-    expect(c).toMatchObject({ timeoutMs: 15_000, cache: "off", logLevel: "info" });
+    expect(c).toMatchObject({ timeoutMs: 15_000, cache: "memory", logLevel: "info" });
   });
 
   it("loads a key from a file (secrets pattern)", () => {
@@ -196,16 +196,86 @@ describe("loadConfig", () => {
       {
         [ENV.apiKey]: KEY,
         [ENV.timeoutMs]: "5000",
-        [ENV.cache]: "memory",
+        [ENV.cache]: "off",
         [ENV.logLevel]: "debug",
       },
       noFile,
     );
-    expect(c).toMatchObject({ timeoutMs: 5000, cache: "memory", logLevel: "debug" });
+    expect(c).toMatchObject({ timeoutMs: 5000, cache: "off", logLevel: "debug" });
   });
 
   it("treats empty option values as unset", () => {
     expect(loadConfig({ [ENV.apiKey]: KEY, [ENV.timeoutMs]: "" }, noFile).timeoutMs).toBe(15_000);
+  });
+
+  describe("cache lifetimes", () => {
+    const HOURS = [ENV.cacheHours, ENV.cacheTextHours] as const;
+    const read = (name: string, value: string): { cacheHours: number; cacheTextHours: number } =>
+      loadConfig({ [ENV.apiKey]: KEY, [name]: value }, noFile);
+
+    it("are named LEGISLATION_NZ_CACHE_HOURS and LEGISLATION_NZ_CACHE_TEXT_HOURS", () => {
+      expect(HOURS).toEqual(["LEGISLATION_NZ_CACHE_HOURS", "LEGISLATION_NZ_CACHE_TEXT_HOURS"]);
+    });
+
+    it("default to 24 hours and 168 hours (7 days), also when set to nothing", () => {
+      const defaults = { cacheHours: 24, cacheTextHours: 168 };
+      expect(loadConfig({ [ENV.apiKey]: KEY }, noFile)).toMatchObject(defaults);
+      expect(
+        loadConfig({ [ENV.apiKey]: KEY, [ENV.cacheHours]: "", [ENV.cacheTextHours]: "" }, noFile),
+      ).toMatchObject(defaults);
+    });
+
+    it("are read separately", () => {
+      expect(read(ENV.cacheHours, "2")).toMatchObject({ cacheHours: 2, cacheTextHours: 168 });
+      expect(read(ENV.cacheTextHours, "2")).toMatchObject({ cacheHours: 24, cacheTextHours: 2 });
+    });
+
+    it.each([
+      ["8760", 8760],
+      ["8760.0", 8760],
+      ["0.25", 0.25],
+      ["0.001", 0.001],
+      ["1", 1],
+      [" 36.5 ", 36.5],
+    ])("accept %j", (value, hours) => {
+      expect(read(ENV.cacheHours, value).cacheHours).toBe(hours);
+      expect(read(ENV.cacheTextHours, value).cacheTextHours).toBe(hours);
+    });
+
+    it.each([
+      "0",
+      "0.0",
+      "8760.01",
+      "8761",
+      "-1",
+      "+1",
+      "abc",
+      "24h",
+      "1e3",
+      "0x10",
+      ".5",
+      "5.",
+      "1,5",
+      "Infinity",
+      "NaN",
+      " ",
+      "9".repeat(400),
+    ])("refuse %j with a plain message that does not echo the value", (value) => {
+      for (const name of HOURS) {
+        expect(problems({ [ENV.apiKey]: KEY, [name]: value })).toEqual([
+          `${name} is invalid: it must be a number of hours greater than 0 and at most 8760 (one year). Decimals are allowed: 0.25 is 15 minutes.`,
+        ]);
+      }
+    });
+
+    it("are still checked when the cache is off, where they are not used", () => {
+      const off = { [ENV.apiKey]: KEY, [ENV.cache]: "off" };
+      expect(loadConfig({ ...off, [ENV.cacheHours]: "3" }, noFile)).toMatchObject({
+        cache: "off",
+        cacheHours: 3,
+      });
+      expect(problems({ ...off, [ENV.cacheHours]: "never" })).toHaveLength(1);
+    });
   });
 
   it.each([

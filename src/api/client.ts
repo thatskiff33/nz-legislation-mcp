@@ -29,7 +29,14 @@ import { API_ORIGIN } from "../domain/vocabulary.js";
 import { silentLogger, type Logger } from "../logger.js";
 import type { Secret } from "../secret.js";
 import { USER_AGENT } from "../version.js";
-import { Coalescer, type ResponseCache } from "./cache.js";
+import {
+  cacheLifetimes,
+  Coalescer,
+  nextMark,
+  type CacheLifetimes,
+  type FetchTracker,
+  type ResponseCache,
+} from "./cache.js";
 import { ApiError, apiErrors } from "./errors.js";
 
 export type SearchResponse = z.infer<typeof SearchResponseSchema>;
@@ -50,6 +57,15 @@ export interface QuotaSnapshot {
 export interface CallOptions {
   /** Aborts this caller's wait (e.g. MCP request cancellation). */
   readonly signal?: AbortSignal | undefined;
+  /**
+   * Use a cached copy only if it was stored after this mark (see nextMark); otherwise ask the
+   * API, and the new result replaces the cached one. A tool call that was asked to refresh
+   * passes the mark at which it started, so nothing is fetched twice within the call.
+   * Infinity always asks the API.
+   */
+  readonly storedAfter?: number | undefined;
+  /** Records when the response used was fetched: now, or when a cached copy was stored. */
+  readonly tracker?: FetchTracker | undefined;
 }
 
 export interface ClientOptions {
@@ -59,6 +75,8 @@ export interface ClientOptions {
   /** Overall budget for one call, including retries and backoff. Default 25 s. */
   readonly totalBudgetMs?: number;
   readonly cache?: ResponseCache | undefined;
+  /** How long responses are kept in `cache`. Default: DEFAULT_CACHE_HOURS. */
+  readonly cacheLifetimes?: CacheLifetimes | undefined;
   readonly logger?: Logger;
   readonly fetch?: typeof fetch;
   /** Retries after the first attempt for retryable failures. */
@@ -75,15 +93,12 @@ export interface ClientOptions {
 }
 
 /**
- * Cache lifetimes (only used when the optional cache is enabled).
- *
- * @internal Exported for tests.
+ * Added to a 404 for a version_id. Our reading of PCO's email of 17 December 2026 (not something
+ * PCO said): when a version is corrected in place it can come back under an ID with a letter
+ * after the date, and the ID without the letter then stops working. See docs/api-notes.md.
  */
-export const CACHE_TTL_MS = {
-  search: 10 * 60 * 1000,
-  versions: 60 * 60 * 1000,
-  version: 60 * 60 * 1000,
-} as const;
+const VERSION_NOT_FOUND_HINT =
+  " If this version_id worked before, PCO may have republished the version under a slightly different ID (a letter added after the date, such as 2025-11-27B): list_versions with refresh: true shows the current IDs.";
 
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 const DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024;
@@ -100,6 +115,8 @@ export class LegislationClient {
   readonly #timeoutMs: number;
   readonly #totalBudgetMs: number;
   readonly #cache: ResponseCache | undefined;
+  /** Lifetime of every API response: all three endpoints are in the "what is current" tier. */
+  readonly #cacheTtlMs: number;
   readonly #logger: Logger;
   readonly #fetch: typeof fetch;
   readonly #maxRetries: number;
@@ -124,6 +141,7 @@ export class LegislationClient {
     this.#timeoutMs = options.timeoutMs;
     this.#totalBudgetMs = options.totalBudgetMs ?? 25_000;
     this.#cache = options.cache;
+    this.#cacheTtlMs = (options.cacheLifetimes ?? cacheLifetimes()).currentMs;
     this.#logger = options.logger ?? silentLogger;
     this.#fetch = options.fetch ?? globalThis.fetch;
     this.#maxRetries = options.maxRetries ?? 2;
@@ -146,14 +164,7 @@ export class LegislationClient {
   async searchWorks(params: SearchParams, options: CallOptions = {}): Promise<SearchResponse> {
     const query = toSearchQuery(params);
     query.sort();
-    return this.#get(
-      "/v0/works/",
-      query,
-      SearchResponseSchema,
-      CACHE_TTL_MS.search,
-      "Search",
-      options,
-    );
+    return this.#get("/v0/works/", query, SearchResponseSchema, "Search", options);
   }
 
   /** List versions of a work (GET /v0/works/{work_id}/versions/). */
@@ -172,7 +183,6 @@ export class LegislationClient {
       `/v0/works/${encodeURIComponent(params.work_id)}/versions/`,
       query,
       VersionListResponseSchema,
-      CACHE_TTL_MS.versions,
       `Work ${params.work_id}`,
       options,
     );
@@ -186,9 +196,9 @@ export class LegislationClient {
       `/v0/versions/${encodeURIComponent(versionId)}/`,
       new URLSearchParams(),
       VersionRecordSchema,
-      CACHE_TTL_MS.version,
       `Version ${versionId}`,
       options,
+      VERSION_NOT_FOUND_HINT,
     );
   }
 
@@ -198,28 +208,46 @@ export class LegislationClient {
     path: string,
     query: URLSearchParams,
     schema: z.ZodType<T>,
-    ttlMs: number,
     what: string,
-    { signal }: CallOptions,
+    { signal, storedAfter, tracker }: CallOptions,
+    notFoundHint = "",
   ): Promise<T> {
     if (signal?.aborted === true) throw apiErrors.cancelled();
     const url = buildApiUrl(path, query);
     const key = url.toString();
 
-    const cached = this.#cache?.get(key);
-    if (cached !== undefined) return cached as T;
+    const cached = this.#cache?.read(key, storedAfter);
+    if (cached !== undefined) {
+      tracker?.record(cached.storedAt, cached.mark);
+      return cached.value as T;
+    }
 
     // The shared request is bounded by the client's own budget; a caller's signal only
     // detaches that caller, so cancelling one caller never fails the others.
     const shared = this.#coalescer.run(key, async () => {
-      const value = deepFreeze(await this.#fetchWithRetry(url, schema, what));
-      this.#cache?.set(key, value, ttlMs);
-      return value;
+      let value: T;
+      try {
+        value = deepFreeze(await this.#fetchWithRetry(url, schema, what, notFoundHint));
+      } catch (error) {
+        // The API says this no longer exists: a copy kept from before must not outlive that
+        // answer (only a read with storedAfter can find one here; an ordinary read had none).
+        if (error instanceof ApiError && error.kind === "not_found") this.#cache?.delete(key);
+        throw error;
+      }
+      this.#cache?.set(key, value, this.#cacheTtlMs);
+      return { value, fetchedAt: this.#now(), mark: nextMark() };
     });
-    return raceAbort(shared, signal);
+    const { value, fetchedAt, mark } = await raceAbort(shared, signal);
+    tracker?.record(fetchedAt, mark);
+    return value;
   }
 
-  async #fetchWithRetry<T>(url: URL, schema: z.ZodType<T>, what: string): Promise<T> {
+  async #fetchWithRetry<T>(
+    url: URL,
+    schema: z.ZodType<T>,
+    what: string,
+    notFoundHint: string,
+  ): Promise<T> {
     const deadline = this.#now() + this.#totalBudgetMs;
     const budget = AbortSignal.timeout(this.#totalBudgetMs);
     for (let attempt = 0; ; attempt += 1) {
@@ -227,7 +255,7 @@ export class LegislationClient {
       let apiError: ApiError;
       try {
         const attemptMs = Math.max(1, Math.min(this.#timeoutMs, deadline - this.#now()));
-        const value = await this.#attempt(url, schema, what, attemptMs, budget);
+        const value = await this.#attempt(url, schema, what, notFoundHint, attemptMs, budget);
         this.#circuitResult(false, isProbe);
         return value;
       } catch (error) {
@@ -260,6 +288,7 @@ export class LegislationClient {
     url: URL,
     schema: z.ZodType<T>,
     what: string,
+    notFoundHint: string,
     attemptMs: number,
     budget: AbortSignal,
   ): Promise<T> {
@@ -292,7 +321,7 @@ export class LegislationClient {
 
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => undefined);
-      throw this.#statusError(response, what);
+      throw this.#statusError(response, what, notFoundHint);
     }
 
     // The body read is covered by the same signal, so a stalled body times out too.
@@ -324,10 +353,10 @@ export class LegislationClient {
     return parsed.data;
   }
 
-  #statusError(response: Response, what: string): ApiError {
+  #statusError(response: Response, what: string, notFoundHint: string): ApiError {
     const { status } = response;
     if (status === 401) return apiErrors.unauthorised();
-    if (status === 404) return apiErrors.notFound(what);
+    if (status === 404) return apiErrors.notFound(what, notFoundHint);
     if (status === 429) {
       const header = Number(response.headers.get("x-ratelimit-reset"));
       const reset =

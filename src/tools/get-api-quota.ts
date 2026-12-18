@@ -8,14 +8,17 @@ const OutputSchema = z.object({
   daily_limit: z.number().int().nullable(),
   remaining: z.number().int().nullable(),
   resets_at: z.string().nullable().describe("ISO timestamp (midnight New Zealand time)."),
-  observed_at: z.string().nullable(),
+  observed_at: z
+    .string()
+    .nullable()
+    .describe("ISO timestamp of the API response these figures came from."),
   note: z.string(),
 });
 
 export const getApiQuota = defineTool({
   name: "get_api_quota",
   title: "API quota status",
-  description: `Show how many Legislation API requests remain today for this API key (${API_LIMITS.dailyRequests.toLocaleString("en-NZ")} per day by default, resetting at midnight NZ time). Uses the last figures seen; makes no API call.`,
+  description: `Show how many Legislation API requests remain today for this API key (${API_LIMITS.dailyRequests.toLocaleString("en-NZ")} per day by default, resetting at midnight NZ time). Uses the last figures seen; makes no API call. A call answered from this server's cache makes no API request either, so the figures can be a day or more old. observed_at says when they were seen; if resets_at has passed, the quota has reset since then.`,
   inputSchema: z.strictObject({}),
   outputSchema: OutputSchema,
   annotations: {

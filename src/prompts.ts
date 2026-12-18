@@ -15,7 +15,7 @@ const text = (max = MAX_ARGUMENT_LENGTH): z.ZodString => freeText(max);
 const isoDate = z.iso.date({ error: "Use a date in the form YYYY-MM-DD." });
 
 const CITATION_RULES = [
-  "Quote the relevant words exactly, and cite the title, the section or clause, the version date and the dated permalink from the tool results.",
+  "Quote the relevant words exactly, and cite the title, the section or clause, the version date and the dated permalink from the tool results (for one provision, the dated link to that provision where the result gives one).",
   "If the result depends on how the text is read, say so. This is not legal advice: remind me to check the official version on legislation.govt.nz.",
 ];
 

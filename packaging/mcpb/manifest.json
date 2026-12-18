@@ -57,11 +57,11 @@
     },
     {
       "name": "get_provision_text",
-      "description": "Get the text of one section, a clause in a schedule, or a whole schedule, from the official XML."
+      "description": "Get the text of one section, a clause in a schedule, or a whole schedule (or, by its ID, a whole part or subpart) from the official XML."
     },
     {
       "name": "compare_versions",
-      "description": "Show what changed in one section, schedule clause or schedule between two versions of a work, as a line diff."
+      "description": "Show what changed in one section, schedule clause or schedule (or, by its ID, one part or subpart) between two versions of a work, as a line diff."
     },
     {
       "name": "get_api_quota",
