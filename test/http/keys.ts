@@ -62,15 +62,23 @@ export async function testKeys(): Promise<TestKeys> {
   return { keys, jwks: { keys: [jwk] }, publicPem: await exportSPKI(publicKey), mint, ecdsa };
 }
 
+const segment = (value: unknown): string =>
+  Buffer.from(JSON.stringify(value)).toString("base64url");
+
 /**
  * Assembles a token by hand, for tokens jose's own signer refuses to produce: the claims of
- * `token` under another `header`, with the signature `sign` returns.
+ * `token` (less any named in `drop`) under another `header`, with the signature `sign` returns.
  */
 export async function resign(
   token: string,
   header: Record<string, unknown>,
   sign: Signer,
+  drop: readonly string[] = [],
 ): Promise<string> {
-  const input = `${Buffer.from(JSON.stringify(header)).toString("base64url")}.${token.split(".")[1] ?? ""}`;
+  const claims = JSON.parse(
+    Buffer.from(token.split(".")[1] ?? "", "base64url").toString(),
+  ) as Record<string, unknown>;
+  const kept = Object.fromEntries(Object.entries(claims).filter(([name]) => !drop.includes(name)));
+  const input = `${segment(header)}.${segment(kept)}`;
   return `${input}.${Buffer.from(await sign(Buffer.from(input))).toString("base64url")}`;
 }

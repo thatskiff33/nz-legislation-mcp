@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createJwtVerifier, discoverAuthorizationServer, remoteKeys } from "../../src/http/auth.js";
 import { fakeFetch } from "../api/fake-fetch.js";
 import { keyServer, publish, type KeyServer } from "./key-server.js";
-import { ISSUER, RESOURCE, SUBJECT, testKeys } from "./keys.js";
+import { ISSUER, RESOURCE, SUBJECT, resign, testKeys } from "./keys.js";
 
 const resource = new URL(RESOURCE);
 
@@ -136,6 +136,28 @@ describe("createJwtVerifier", () => {
     expect(JSON.stringify(reasons)).not.toContain(token);
   });
 
+  it.each(["exp", "sub", "iat"])("requires the %s claim", async (claim) => {
+    // The token is signed properly and lacks only this claim. The required-claims check is what
+    // refuses it for exp (the verifier would otherwise accept it) and for sub (the code would
+    // otherwise be missing_sub). For iat, jose's maximum-age check asks for the claim too, with
+    // the same error, so this cannot tell those two checks apart.
+    const reasons: { error: string; code: string }[] = [];
+    const k = await testKeys();
+    const verify = createJwtVerifier({
+      issuer: ISSUER,
+      audience: RESOURCE,
+      resource,
+      keys: k.keys,
+      onReject: (r) => reasons.push(r),
+    });
+    const header = { alg: "ES256", kid: "k1" };
+    const token = await resign(await k.mint(), header, k.ecdsa("SHA-256"), [claim]);
+    expect(await rejection(verify.verifyAccessToken(token))).toContain("not valid");
+    expect(reasons).toEqual([
+      { error: "JWTClaimValidationFailed", code: "ERR_JWT_CLAIM_VALIDATION_FAILED" },
+    ]);
+  });
+
   it("rejects garbage and tokens signed with another key", async () => {
     const v = await verifier();
     const other = await testKeys();
@@ -250,6 +272,11 @@ describe("remoteKeys", () => {
       publish({ issuer: ISSUER }),
       { error: "JWKSInvalid", code: "ERR_JWKS_INVALID" },
     ],
+    [
+      "drops the connection without answering",
+      (res) => res.destroy(),
+      { error: "TypeError", code: "error" },
+    ],
   ])("refuses a valid token when the key set address %s", async (_name, respond, reason) => {
     const k = await testKeys();
     const server = await serve(respond);
@@ -273,6 +300,9 @@ describe("remoteKeys", () => {
   });
 
   it("refuses a valid token when nothing is listening at the key set address", async () => {
+    // The port is free again once the server closes. If something else took it before the fetch,
+    // this test would fail, not pass: no other server holds this test's key. The dropped
+    // connection above is the transport failure that has no such race.
     const k = await testKeys();
     const gone = await keyServer(publish(k.jwks));
     await gone.close();

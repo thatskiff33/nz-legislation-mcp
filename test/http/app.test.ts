@@ -175,7 +175,7 @@ describe("HTTP app with OAuth", () => {
   it("counts refused subjects against the per-IP limit", async () => {
     const { app, k } = await oauthApp("1"); // per-IP: 5 a minute
     const other = await k.mint({ sub: "intruder" });
-    const post = () =>
+    const send = () =>
       app.fetch(
         request("/mcp", {
           method: "POST",
@@ -184,8 +184,8 @@ describe("HTTP app with OAuth", () => {
         }),
         { remoteAddress: "192.0.2.50" },
       );
-    for (let i = 0; i < 5; i += 1) expect((await post()).status).toBe(403);
-    expect((await post()).status).toBe(429);
+    for (let i = 0; i < 5; i += 1) expect((await send()).status).toBe(403);
+    expect((await send()).status).toBe(429);
   });
 
   it("keeps OAuth discovery on its own per-IP bucket", async () => {
@@ -269,7 +269,7 @@ describe("HTTP app with OAuth", () => {
       now: () => now,
     });
     apps.push(app);
-    const post = () =>
+    const send = () =>
       app.fetch(
         new Request("http://localhost:8080/mcp", {
           method: "POST",
@@ -278,13 +278,13 @@ describe("HTTP app with OAuth", () => {
         }),
         LOCAL,
       );
-    expect((await post()).status).not.toBe(429);
-    expect((await post()).status).not.toBe(429);
-    const limited = await post();
+    expect((await send()).status).not.toBe(429);
+    expect((await send()).status).not.toBe(429);
+    const limited = await send();
     expect(limited.status).toBe(429);
     expect(limited.headers.get("retry-after")).toBe("60");
     now += 60_000;
-    expect((await post()).status).not.toBe(429);
+    expect((await send()).status).not.toBe(429);
   });
 });
 
@@ -435,6 +435,31 @@ describe("HTTP app token refusals", () => {
     const { app, k, reasons } = await oauthApp();
     expectInvalidToken(await post(app, await forge(k)), NOT_VALID);
     expect(reasons.map((r) => r.code)).toEqual([code]);
+  });
+
+  /** A token signed properly with the server's key, but without one claim. */
+  const without = async (k: TestKeys, claim: string) =>
+    resign(await k.mint(), { alg: "ES256", ...SERVER_KEY }, k.ecdsa("SHA-256"), [claim]);
+  const MISSING_CLAIM = {
+    error: "JWTClaimValidationFailed",
+    code: "ERR_JWT_CLAIM_VALIDATION_FAILED",
+  };
+
+  // exp and sub are refused here only because the verifier requires them. Without that, a token
+  // with no exp is refused later by the MCP SDK ("Token has no expiration time", not logged), and
+  // one with no sub by the verifier's own subject check (code missing_sub).
+  it.each(["exp", "sub"])("refuses a properly signed token with no %s", async (claim) => {
+    const { app, k, reasons } = await oauthApp();
+    expectInvalidToken(await post(app, await without(k, claim)), NOT_VALID);
+    expect(reasons).toEqual([MISSING_CLAIM]);
+  });
+
+  it("refuses a properly signed token with no iat", async () => {
+    // This cannot tell the two checks that need iat apart: the verifier requires it, and jose's
+    // maximum-age check asks for it too, with the same error. Either alone refuses the token.
+    const { app, k, reasons } = await oauthApp();
+    expectInvalidToken(await post(app, await without(k, "iat")), NOT_VALID);
+    expect(reasons).toEqual([MISSING_CLAIM]);
   });
 });
 

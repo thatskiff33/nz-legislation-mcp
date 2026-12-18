@@ -54,7 +54,10 @@ function io(
   return { value, stderr, handlers, rejections, close, listen };
 }
 
-/** Starts the server with OAuth, its signing keys at `jwks`; `post` sends a tools/list call. */
+/**
+ * Starts the server with OAuth, its signing keys at `jwks`. `send` makes a tools/list call with
+ * the given Authorization header, and `post` with a bearer token.
+ */
 async function startWithKeySet(jwks: URL) {
   let handler: Parameters<HttpIo["listen"]>[0] | undefined;
   const listen: HttpIo["listen"] = (h) => {
@@ -63,13 +66,13 @@ async function startWithKeySet(jwks: URL) {
   };
   const t = io(remote, fakeFetch(metadata({ jwks_uri: jwks.href })).fn, listen);
   expect(await serveHttp(t.value)).toBeUndefined();
-  const post = (token: string) =>
+  const send = (authorization: string) =>
     handler?.(
       new Request("https://mcp.example.com/mcp", {
         method: "POST",
         headers: {
           host: "mcp.example.com",
-          authorization: `Bearer ${token}`,
+          authorization,
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
           "mcp-protocol-version": "2025-06-18",
@@ -78,7 +81,8 @@ async function startWithKeySet(jwks: URL) {
       }),
       { remoteAddress: "192.0.2.1" },
     );
-  return { t, post };
+  const post = (token: string) => send(`Bearer ${token}`);
+  return { t, send, post };
 }
 
 describe("serveHttp", () => {
@@ -171,8 +175,8 @@ describe("serveHttp", () => {
       if (working) publish(k.jwks)(res);
       else res.writeHead(500).end();
     });
-    const { t, post } = await startWithKeySet(server.url);
     try {
+      const { t, post } = await startWithKeySet(server.url);
       const token = await k.mint({ sub: "me" });
       // A valid token cannot be checked without keys, so it is refused, and the log says why.
       expectInvalidToken(await post(token), NOT_VALID);
@@ -192,8 +196,8 @@ describe("serveHttp", () => {
   it("refuses a token just past its expiry without a log record", async () => {
     const k = await testKeys();
     const server = await keyServer(publish(k.jwks));
-    const { t, post } = await startWithKeySet(server.url);
     try {
+      const { t, post } = await startWithKeySet(server.url);
       const seconds = Math.floor(Date.now() / 1000);
       // Inside the verifier's 30 seconds of tolerance: the MCP SDK's expiry check refuses it,
       // and that check has no log.
@@ -207,6 +211,21 @@ describe("serveHttp", () => {
     } finally {
       await server.close();
     }
+  });
+
+  it("refuses an Authorization header that is not a bearer token without a log record", async () => {
+    // The MCP SDK refuses these before the verifier is called, so no keys are fetched.
+    const keys = fakeFetch();
+    vi.stubGlobal("fetch", keys.fn);
+    const { t, send } = await startWithKeySet(new URL("https://auth.example.com/jwks"));
+    for (const authorization of ["Basic abc", "Bearer"]) {
+      expectInvalidToken(
+        await send(authorization),
+        "Invalid Authorization header format, expected 'Bearer TOKEN'",
+      );
+    }
+    expect(t.stderr.join("")).not.toContain("refused");
+    expect(keys.calls).toEqual([]);
   });
 
   it("uses a configured JWKS URL instead of the discovered one", async () => {
