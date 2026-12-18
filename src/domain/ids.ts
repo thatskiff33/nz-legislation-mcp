@@ -17,9 +17,9 @@
  *
  * The `id` that PCO's XML gives an element: here, a provision, part, subpart or schedule. PCO
  * said (email, 17 December 2026, summarised) that a DLM ID is stable across versions and unique
- * across the whole corpus, that newer IDs start with LMS, and that an ID is assigned when a
- * provision, part, schedule or root element is created and stays the same for that element's
- * lifetime. See docs/api-notes.md.
+ * across the whole corpus, that newer IDs may start with LMS, that IDs are given to provisions
+ * and to other elements (parts, schedules and a document's root element are examples) when
+ * they are first created, and that an element keeps its ID for its lifetime, across versions. See docs/api-notes.md.
  */
 import {
   ID_LANGUAGE,

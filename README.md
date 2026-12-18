@@ -39,8 +39,8 @@ the Acts this project checked (two documents of the Income Tax Act 2007 and one 
 Legislation Act 2021), every section, subpart and schedule had an ID, and all but one part. Other
 kinds of legislation have not been checked. The Parliamentary Counsel Office (PCO) said by email
 on 17 December 2026 (summarised here) that a DLM ID is unique across the corpus and stable across
-versions, that newer IDs start with LMS, and that an ID stays the same for the lifetime of the
-element it was given to. The server returns these IDs and accepts them:
+versions, that newer IDs may start with LMS, and that an element keeps the ID it was first given
+for its whole lifetime, from version to version. The server returns these IDs and accepts them:
 
 - `get_table_of_contents` gives each entry's `provision_id` (null where the entry has none).
 - `get_provision_text` and `compare_versions` return, for the provision they read:
@@ -155,11 +155,12 @@ quota, the server keeps results in its own memory and reuses them:
 | Search results, the list of versions of a work, and the record of one dated version | 24 hours            | `LEGISLATION_NZ_CACHE_HOURS`      |
 | Provision text read from one dated version                                          | 7 days              | `LEGISLATION_NZ_CACHE_TEXT_HOURS` |
 
-Any one Act changes rarely, so results are kept for hours or days instead of being fetched
-again each time. The cost is freshness. Within those times the server answers from memory without asking
-the API again. After PCO publishes a new version, the server can keep calling the old one the
+This project's judgement is that any one Act changes rarely enough for results to be kept for
+hours or days instead of being fetched again each time. The cost is freshness. Within those
+times the server answers from memory without asking the API again. After PCO publishes a new version, the server can keep calling the old one the
 latest for up to 24 hours (by default), and a correction to an existing version may not show in
-its text for up to 7 days, unless a refresh is asked for.
+its text for up to 7 days, unless a refresh is asked for. PCO's reply said such corrections are
+made regularly and are usually minor fixes or updates to references.
 
 - Results say when they were fetched. When any part of a result came from the cache, a note in
   the result gives the date and time (New Zealand time, marked NZDT or NZST) that the oldest
@@ -186,10 +187,14 @@ its text for up to 7 days, unless a refresh is asked for.
   server. Nothing is written to disk or sent anywhere else, and it is emptied when the server
   stops. A self-hosted endpoint has one cache, used by every account you let in (which should
   be only you, because the API key is personal).
-- PCO replied by email on 17 December 2026 that it has no concerns with caching responses,
-  technically or under the API terms of use, and that how much to cache is this project's call.
-  That reply was to a proposal for an optional cache, off by default and not shared between
-  users, kept for up to 1 hour (10 minutes for searches). Having the cache on by default, the
+- PCO's reply of 17 December 2026 raised no concerns with API responses being cached,
+  technically or under the API terms of use, and said that how much to cache is mostly up to
+  the developer, depending on whether the use needs real-time data or can accept some delay.
+  The reply spoke of API responses. It did not say whether different terms apply to the XML
+  served from www.legislation.govt.nz, which this server reads provision text from and which
+  the owner's email of 7 November 2026 asked about. That question is open. The reply was to a
+  proposal for an optional cache, off by default and not shared between users, kept for up to
+  1 hour (10 minutes for searches). Having the cache on by default, the
   24-hour and 7-day lifetimes, and one cache per self-hosted endpoint are this project's own
   choices, made by its owner on 18 December 2026, after that reply. See
   [docs/api-notes.md](docs/api-notes.md).
