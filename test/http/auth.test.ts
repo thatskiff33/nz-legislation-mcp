@@ -1,8 +1,10 @@
+import type { ServerResponse } from "node:http";
 import { OAuthError } from "@modelcontextprotocol/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createJwtVerifier, discoverAuthorizationServer, remoteKeys } from "../../src/http/auth.js";
 import { fakeFetch } from "../api/fake-fetch.js";
-import { ISSUER, RESOURCE, SUBJECT, testKeys } from "./keys.js";
+import { keyServer, publish, type KeyServer } from "./key-server.js";
+import { ISSUER, RESOURCE, SUBJECT, resign, testKeys } from "./keys.js";
 
 const resource = new URL(RESOURCE);
 
@@ -134,6 +136,28 @@ describe("createJwtVerifier", () => {
     expect(JSON.stringify(reasons)).not.toContain(token);
   });
 
+  it.each(["exp", "sub", "iat"])("requires the %s claim", async (claim) => {
+    // The token is signed properly and lacks only this claim. The required-claims check is what
+    // refuses it for exp (the verifier would otherwise accept it) and for sub (the code would
+    // otherwise be missing_sub). For iat, jose's maximum-age check asks for the claim too, with
+    // the same error, so this cannot tell those two checks apart.
+    const reasons: { error: string; code: string }[] = [];
+    const k = await testKeys();
+    const verify = createJwtVerifier({
+      issuer: ISSUER,
+      audience: RESOURCE,
+      resource,
+      keys: k.keys,
+      onReject: (r) => reasons.push(r),
+    });
+    const header = { alg: "ES256", kid: "k1" };
+    const token = await resign(await k.mint(), header, k.ecdsa("SHA-256"), [claim]);
+    expect(await rejection(verify.verifyAccessToken(token))).toContain("not valid");
+    expect(reasons).toEqual([
+      { error: "JWTClaimValidationFailed", code: "ERR_JWT_CLAIM_VALIDATION_FAILED" },
+    ]);
+  });
+
   it("rejects garbage and tokens signed with another key", async () => {
     const v = await verifier();
     const other = await testKeys();
@@ -148,9 +172,159 @@ describe("createJwtVerifier", () => {
     expect(isSecureKeyUrl(new URL("http://attacker.example/jwks"))).toBe(false);
     expect(isSecureKeyUrl(new URL("ftp://auth.example.com/jwks"))).toBe(false);
   });
+});
 
-  it("builds a remote key source", () => {
-    expect(typeof remoteKeys(new URL("https://auth.example.com/jwks"))).toBe("function");
+describe("createJwtVerifier clock tolerance", () => {
+  // The clock is stopped, so the offsets (in seconds) are exact. The tolerance is 30 seconds.
+  const NOW = Date.parse("2026-12-19T00:00:00Z") / 1000;
+  const DAY = 86_400;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW * 1000 });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([1, 10, 29])(
+    "accepts a token that expired %i seconds ago (the HTTP app then refuses it)",
+    async (seconds) => {
+      // What the app does with such a token is in app.test.ts ("HTTP app clock tolerance").
+      const v = await verifier();
+      const info = await v.verify.verifyAccessToken(await v.mint({}, { expiresIn: NOW - seconds }));
+      expect(info.expiresAt).toBe(NOW - seconds);
+    },
+  );
+
+  it.each([31, 120])("rejects a token that expired %i seconds ago", async (seconds) => {
+    const v = await verifier();
+    const token = await v.mint({}, { expiresIn: NOW - seconds });
+    expect(await rejection(v.verify.verifyAccessToken(token))).toBe(
+      "The access token has expired.",
+    );
+  });
+
+  it.each(["nbf", "iat"])("allows %s up to 30 seconds in the future", async (claim) => {
+    const v = await verifier();
+    expect(await v.verify.verifyAccessToken(await v.mint({ [claim]: NOW + 29 }))).toBeTruthy();
+    expect(
+      await rejection(v.verify.verifyAccessToken(await v.mint({ [claim]: NOW + 31 }))),
+    ).toContain("not valid");
+  });
+
+  it("allows 30 seconds past the 24 hour maximum age", async () => {
+    const v = await verifier();
+    expect(await v.verify.verifyAccessToken(await v.mint({ iat: NOW - DAY - 29 }))).toBeTruthy();
+    expect(
+      await rejection(v.verify.verifyAccessToken(await v.mint({ iat: NOW - DAY - 31 }))),
+    ).toContain("expired");
+  });
+});
+
+describe("remoteKeys", () => {
+  let servers: KeyServer[] = [];
+  afterEach(async () => {
+    await Promise.all(servers.map((s) => s.close()));
+    servers = [];
+  });
+
+  async function serve(respond: (res: ServerResponse) => void): Promise<KeyServer> {
+    const server = await keyServer(respond);
+    servers.push(server);
+    return server;
+  }
+
+  /** A verifier that fetches its keys from `url`, and the reasons it gives for refusals. */
+  function remote(url: URL) {
+    const reasons: { error: string; code: string }[] = [];
+    const verify = createJwtVerifier({
+      issuer: ISSUER,
+      audience: RESOURCE,
+      resource,
+      keys: remoteKeys(url),
+      onReject: (r) => reasons.push(r),
+    });
+    return { verify, reasons };
+  }
+
+  it("accepts a valid token with keys fetched over HTTP, and keeps the key set", async () => {
+    const k = await testKeys();
+    const server = await serve(publish(k.jwks));
+    const { verify, reasons } = remote(server.url);
+    expect(await verify.verifyAccessToken(await k.mint())).toMatchObject({ scopes: ["mcp"] });
+    expect(await verify.verifyAccessToken(await k.mint())).toBeTruthy();
+    expect(reasons).toEqual([]);
+    expect(server.hits()).toBe(1);
+  });
+
+  it.each<[string, (res: ServerResponse) => void, { error: string; code: string }]>([
+    [
+      "answers with an error status",
+      (res) => res.writeHead(500).end(),
+      { error: "JOSEError", code: "ERR_JOSE_GENERIC" },
+    ],
+    [
+      "answers with a body that is not JSON",
+      (res) => res.writeHead(200, { "content-type": "text/html" }).end("<html>"),
+      { error: "JOSEError", code: "ERR_JOSE_GENERIC" },
+    ],
+    [
+      "answers with JSON that is not a key set",
+      publish({ issuer: ISSUER }),
+      { error: "JWKSInvalid", code: "ERR_JWKS_INVALID" },
+    ],
+    [
+      "drops the connection without answering",
+      (res) => res.destroy(),
+      { error: "TypeError", code: "error" },
+    ],
+  ])("refuses a valid token when the key set address %s", async (_name, respond, reason) => {
+    const k = await testKeys();
+    const server = await serve(respond);
+    const { verify, reasons } = remote(server.url);
+    const token = await k.mint();
+    expect(await rejection(verify.verifyAccessToken(token))).toContain("not valid");
+    expect(reasons).toEqual([reason]);
+    expect(JSON.stringify(reasons)).not.toContain(token);
+    expect(server.hits()).toBe(1);
+  });
+
+  it("does not follow a redirect to another key set", async () => {
+    const k = await testKeys();
+    const target = await serve(publish(k.jwks));
+    const server = await serve((res) => res.writeHead(302, { location: target.url.href }).end());
+    const { verify, reasons } = remote(server.url);
+    expect(await rejection(verify.verifyAccessToken(await k.mint()))).toContain("not valid");
+    expect(reasons).toEqual([{ error: "JOSEError", code: "ERR_JOSE_GENERIC" }]);
+    expect(server.hits()).toBe(1);
+    expect(target.hits()).toBe(0);
+  });
+
+  it("refuses a valid token when nothing is listening at the key set address", async () => {
+    // The port is free again once the server closes. If something else took it before the fetch,
+    // this test would fail, not pass: no other server holds this test's key. The dropped
+    // connection above is the transport failure that has no such race.
+    const k = await testKeys();
+    const gone = await keyServer(publish(k.jwks));
+    await gone.close();
+    const { verify, reasons } = remote(gone.url);
+    const token = await k.mint();
+    expect(await rejection(verify.verifyAccessToken(token))).toContain("not valid");
+    expect(reasons).toEqual([{ error: "TypeError", code: "error" }]);
+    expect(JSON.stringify(reasons)).not.toContain(token);
+  });
+
+  it("refuses an unknown kid without fetching the key set again straight away", async () => {
+    const k = await testKeys();
+    const server = await serve(publish(k.jwks));
+    const { verify, reasons } = remote(server.url);
+    for (let i = 0; i < 2; i += 1) {
+      const token = await k.mint({}, { kid: "k2" });
+      expect(await rejection(verify.verifyAccessToken(token))).toContain("not valid");
+    }
+    const noKey = { error: "JWKSNoMatchingKey", code: "ERR_JWKS_NO_MATCHING_KEY" };
+    expect(reasons).toEqual([noKey, noKey]);
+    // jose waits 30 seconds (the cooldown) before it looks for a new key again.
+    expect(server.hits()).toBe(1);
   });
 });
 

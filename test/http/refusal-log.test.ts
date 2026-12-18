@@ -1,12 +1,13 @@
 // Refused requests are logged once per reason per minute, with a subject hash and never a raw
 // subject or IP address (issue #44, OBS-01).
 import type { OAuthMetadata } from "@modelcontextprotocol/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createJwtVerifier } from "../../src/http/auth.js";
 import { createHttpApp, subjectHash, type HttpApp } from "../../src/http/app.js";
 import { loadHttpConfig } from "../../src/http/config.js";
 import type { Logger } from "../../src/logger.js";
 import { deps } from "../tools/harness.js";
+import { expectInvalidToken, NOT_VALID } from "./challenge.js";
 import { ISSUER, RESOURCE, SUBJECT, testKeys } from "./keys.js";
 
 const AS: OAuthMetadata = {
@@ -169,7 +170,7 @@ describe("refusal logging", () => {
     const { app, records } = await oauthApp("1");
     const post = () =>
       app.fetch(request("/mcp", { authorization: "Bearer junk" }, "{}"), { remoteAddress: IP });
-    for (let i = 0; i < 5; i += 1) expect((await post()).status).toBe(401);
+    for (let i = 0; i < 5; i += 1) expectInvalidToken(await post(), NOT_VALID);
     expect(refusals(records)).toEqual([]);
     expect((await post()).status).toBe(429);
     expect(refusals(records).map((r) => r.fields)).toEqual([{ reason: "rate_limited_ip" }]);
@@ -202,6 +203,43 @@ describe("refusal logging", () => {
     expect(refusals(records).map((r) => r.fields)).toEqual([{ reason: "insufficient_scope" }]);
     expectNoPersonalData(records);
   });
+
+  it.each([10, 29])(
+    "logs a token %i seconds past its expiry only when it lacks the required scope",
+    async (seconds) => {
+      // The clock is stopped, so the token is inside the verifier's 30 seconds of tolerance.
+      const NOW = Date.parse("2026-12-19T00:00:00Z") / 1000;
+      vi.useFakeTimers({ toFake: ["Date"], now: NOW * 1000 });
+      try {
+        const { app, k, records } = await oauthApp("60", {
+          LEGISLATION_NZ_OAUTH_REQUIRED_SCOPES: "mcp",
+        });
+        const post = async (scope: string) =>
+          app.fetch(
+            request(
+              "/mcp",
+              { authorization: `Bearer ${await k.mint({ scope }, { expiresIn: NOW - seconds })}` },
+              "{}",
+            ),
+            { remoteAddress: IP },
+          );
+        // With the scope, the MCP SDK's expiry check refuses it, and nothing is logged.
+        expectInvalidToken(await post("mcp"), "Token has expired");
+        expect(refusals(records)).toEqual([]);
+        // The SDK checks scopes before expiry, so without the scope the answer is 403, logged.
+        const res = await post("read");
+        expect(res.status).toBe(403);
+        const challenge = res.headers.get("www-authenticate") ?? "";
+        expect(challenge).toMatch(/^Bearer error="insufficient_scope"/u);
+        expect(challenge).toContain('scope="mcp"');
+        expect(challenge).toContain("/.well-known/oauth-protected-resource/mcp");
+        expect(refusals(records).map((r) => r.fields)).toEqual([{ reason: "insufficient_scope" }]);
+        expectNoPersonalData(records);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("logs batches and oversized bodies", async () => {
     const { app, k, records } = await oauthApp();
