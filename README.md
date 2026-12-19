@@ -124,8 +124,9 @@ On Claude Code versions before 2.1.275, run
 
 ### Pinning a version
 
-The `npx` commands above name no version, so they follow the latest release on npm. To stay on
-one release, write its version after the package name:
+The `npx` commands above name no version, so `npx` checks npm at each start and runs the latest
+release, unless a copy is installed globally or in the current folder. To stay on one release,
+write its version after the package name:
 
 ```sh
 npx -y nz-legislation-mcp@<version>

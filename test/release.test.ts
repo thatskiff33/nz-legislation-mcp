@@ -256,14 +256,20 @@ describe("release-please configuration", () => {
   });
 });
 
+/** package.json fields, other than `dependencies`, that put packages in front of npm users. */
+const OTHER_KINDS = [
+  "optionalDependencies",
+  "peerDependencies",
+  "bundleDependencies",
+  "bundledDependencies",
+] as const;
+
 describe("runtime dependencies (issue #127)", () => {
   // npm reads package.json, not pnpm-lock.yaml, when someone installs the published package. An
   // exact version there is what makes an npm install fetch the direct dependencies that CI tested.
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
     dependencies: Record<string, string>;
-    optionalDependencies?: unknown;
-    peerDependencies?: unknown;
-  };
+  } & Partial<Record<(typeof OTHER_KINDS)[number], unknown>>;
 
   /**
    * The root importer's `dependencies` in pnpm-lock.yaml (lockfile version 9), read as text so
@@ -305,9 +311,21 @@ describe("runtime dependencies (issue #127)", () => {
     expect(lockedDependencies()).toEqual(expected);
   });
 
-  it("has no other kind of dependency that npm installs for users", () => {
-    // Optional and peer dependencies are installed too, and these checks do not read them.
-    expect(pkg.optionalDependencies).toBeUndefined();
-    expect(pkg.peerDependencies).toBeUndefined();
+  it("has no other kind of dependency that npm installs or ships for users", () => {
+    // Optional and peer dependencies are installed too, and bundled ones ship inside the tarball;
+    // the checks above do not read any of them.
+    for (const kind of OTHER_KINDS) expect(pkg[kind], kind).toBeUndefined();
+  });
+
+  it("has no pnpm overrides, so CI, the bundle and the container get the tree npm users get", () => {
+    // An override changes what pnpm installs (and so what CI tests, and what the mcpb bundle and
+    // the container ship) but not what npm installs from the published package. pnpm 11 reads
+    // overrides only from pnpm-workspace.yaml and records them in the lockfile; it ignores the
+    // "pnpm", "overrides" and "resolutions" fields of package.json (pnpm 11.27.1, checked on
+    // 20 December 2026). A dev-only override is refused too: none is needed today, and allowing
+    // one would mean telling dev-only from runtime packages here, a decision for when one is needed.
+    const topLevelOverrides = /^overrides:/mu;
+    expect(readFileSync(join(ROOT, "pnpm-workspace.yaml"), "utf8")).not.toMatch(topLevelOverrides);
+    expect(readFileSync(join(ROOT, "pnpm-lock.yaml"), "utf8")).not.toMatch(topLevelOverrides);
   });
 });
