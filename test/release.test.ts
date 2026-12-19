@@ -1,29 +1,32 @@
-// Release pipeline guarantees that must not regress (issue #36). The workflow is read as text:
-// each top-level job is the block from its "  <name>:" line to the next one. The last block checks
-// what the published package asks npm to install (issue #127).
+// Release pipeline guarantees that must not regress (issue #36). The workflows are read as text
+// with the strict helpers in ./workflow.ts: a job, key or step they cannot place is an error. The
+// last block checks what the published package asks npm to install (issue #127).
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getFileInfo } from "prettier";
 import { describe, expect, it } from "vitest";
-import { runLines } from "./workflow.js";
+import {
+  commands,
+  jobKeys,
+  jobs,
+  needs,
+  nested,
+  runLines,
+  stepInputs,
+  stepKeys,
+  steps,
+  topLevelKeys,
+} from "./workflow.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const workflow = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");
+const containerWorkflow = readFileSync(join(ROOT, ".github/workflows/container.yml"), "utf8");
 
-/** Top-level jobs of release.yml, by name, without comment lines (comments are not commands). */
-function jobs(): Map<string, string> {
-  const body = workflow
-    .slice(workflow.indexOf("\njobs:\n"))
-    .split("\n")
-    .filter((line) => !/^\s*#/u.test(line))
-    .join("\n");
-  const result = new Map<string, string>();
-  const starts = [...body.matchAll(/^ {2}([a-z][a-z0-9-]*):\n/gmu)];
-  starts.forEach((match, i) => {
-    const end = i + 1 < starts.length ? starts[i + 1]?.index : body.length;
-    result.set(String(match[1]), body.slice(match.index, end));
-  });
-  return result;
+/** The single value of a `KEY: value` line that must appear exactly once in a workflow. */
+function pin(text: string, key: string): string {
+  const found = [...commands(text).matchAll(new RegExp(`^\\s+${key}: (.+)$`, "gmu"))];
+  if (found.length !== 1) throw new Error(`expected one ${key}, found ${String(found.length)}`);
+  return String(found[0]?.[1]);
 }
 
 /** Artifact names a job uploads (upload-artifact) or downloads (download-artifact). */
@@ -33,11 +36,30 @@ function artifacts(job: string, action: "upload" | "download"): string[] {
 }
 
 describe("release workflow", () => {
-  const all = jobs();
+  const all = jobs(workflow);
   const job = (name: string): string => {
     const text = all.get(name);
     if (text === undefined) throw new Error(`release.yml has no job "${name}"`);
     return text;
+  };
+  /** A job of the called workflow, container.yml. */
+  const called = (name: string): string => {
+    const text = jobs(containerWorkflow).get(name);
+    if (text === undefined) throw new Error(`container.yml has no job "${name}"`);
+    return text;
+  };
+  /** Every job a job waits for, directly or through another job. */
+  const ancestors = (name: string): Set<string> => {
+    const seen = new Set<string>();
+    const visit = (current: string): void => {
+      for (const parent of needs(job(current))) {
+        if (seen.has(parent)) continue;
+        seen.add(parent);
+        visit(parent);
+      }
+    };
+    visit(name);
+    return seen;
   };
 
   it("has the expected jobs", () => {
@@ -46,6 +68,7 @@ describe("release workflow", () => {
       "sync-release-pr",
       "pack",
       "bundle-build",
+      "container-scan",
       "npm",
       "bundle",
       "container",
@@ -89,11 +112,6 @@ describe("release workflow", () => {
   });
 
   it("runs no third-party bundle tool anywhere in a release (issue #37)", () => {
-    const commands = (text: string): string =>
-      text
-        .split("\n")
-        .filter((line) => !/^\s*#/u.test(line))
-        .join("\n");
     expect(commands(workflow)).not.toMatch(/npx|bunx|pnpm dlx|npm exec|yarn dlx|mcpb@|check-mcpb/u);
     const build = commands(readFileSync(join(ROOT, "scripts/build-mcpb.sh"), "utf8"));
     expect(build).not.toMatch(/npx|mcpb@|pnpm dlx|npm exec/u);
@@ -126,8 +144,312 @@ describe("release workflow", () => {
   });
 
   it("stops npm and the container if the bundle build fails", () => {
-    expect(job("npm")).toContain("needs: [release-please, pack, bundle-build]");
-    expect(job("container")).toContain("needs: [release-please, pack, bundle-build]");
+    expect(needs(job("npm"))).toEqual(["release-please", "pack", "bundle-build", "container-scan"]);
+    expect(needs(job("container"))).toEqual([
+      "release-please",
+      "pack",
+      "bundle-build",
+      "container-scan",
+    ]);
+  });
+
+  it("builds and scans both container architectures in a job that cannot publish (#136)", () => {
+    const scan = job("container-scan");
+    // Its own keys are exactly these: no environment (so it runs before the "release"
+    // environment's gates, with nothing to approve or wait out), no continue-on-error, no outputs.
+    expect([...jobKeys(scan).keys()]).toEqual([
+      "name",
+      "needs",
+      "if",
+      "strategy",
+      "runs-on",
+      "timeout-minutes",
+      "permissions",
+      "env",
+      "steps",
+    ]);
+    // It runs on a release only, from the release tag.
+    expect(needs(scan)).toEqual(["release-please"]);
+    expect(jobKeys(scan).get("if")).toBe("needs.release-please.outputs.created == 'true'");
+    expect(scan).toContain("          ref: ${{ needs.release-please.outputs.tag }}\n");
+    expect(scan).toContain("          persist-credentials: false\n");
+    // Its only permission is reading the repository.
+    expect(jobKeys(scan).get("permissions")).toBe("");
+    expect(nested(scan, "permissions", 4)).toEqual(["      contents: read"]);
+    expect(scan).not.toMatch(/: write\b|write-all|id-token|packages|security-events/u);
+    // Nothing that could publish, hold a credential, or let a failed scan pass.
+    expect(scan).not.toMatch(
+      /docker\/login-action|secrets\.|github\.token|push: true|push=true|upload-artifact/u,
+    );
+    expect(scan).not.toMatch(/continue-on-error|always\(\)|cancelled\(\)|failure\(\)/u);
+    expect(scan).toContain("          load: true\n");
+    // Its environment variables are the two pins and the switch that stops the build action
+    // uploading a build record artifact. Nothing else: Trivy reads TRIVY_* variables as settings.
+    expect(jobKeys(scan).get("env")).toBe("");
+    expect(nested(scan, "env", 4).map((line) => line.replace(/: .*$/u, "").trim())).toEqual([
+      "BUILDKIT_IMAGE",
+      "TRIVY_VERSION",
+      "DOCKER_BUILD_RECORD_UPLOAD",
+    ]);
+    expect(scan).toContain("      DOCKER_BUILD_RECORD_UPLOAD: false\n");
+    // Both architectures, each on its own native runner, as the publishing job builds them, and
+    // each reports its own result.
+    const matrix = (text: string): string =>
+      /\n {6}matrix:\n {8}include:\n((?: {10}.*\n)+)/u.exec(text)?.[1] ?? "";
+    expect(matrix(scan)).toContain("arch: amd64");
+    expect(matrix(scan)).toContain("arch: arm64");
+    expect(matrix(scan)).toBe(matrix(called("build")));
+    expect(nested(scan, "strategy", 4).slice(0, 2)).toEqual([
+      "      fail-fast: false",
+      "      matrix:",
+    ]);
+    expect(jobKeys(scan).get("runs-on")).toBe("${{ matrix.runner }}");
+  });
+
+  it("scans before publishing exactly as the publishing job scans (#136)", () => {
+    // The publishing job (container.yml, build) scans the image it is about to push. The
+    // pre-publish job must run that job's steps up to and including the scan, and nothing else:
+    // the same actions at the same commits, the same Trivy install with its checksum check, and
+    // the same scan settings. Only the tag reference differs (a job output here, an input there).
+    const publishing = steps(called("build"));
+    const scanAt = publishing.findIndex((step) => step.includes("aquasecurity/trivy-action@"));
+    expect(scanAt).toBeGreaterThan(0);
+    const expected = publishing
+      .slice(0, scanAt + 1)
+      .map((step) =>
+        step.replace("ref: ${{ inputs.tag }}", "ref: ${{ needs.release-please.outputs.tag }}"),
+      );
+    const prePublish = steps(job("container-scan"));
+    expect(prePublish).toEqual(expected);
+    // Equal is not enough: both could be weakened together. So each step's own keys are pinned.
+    // None has `if`, `continue-on-error` or a step-level `env`, except the Trivy install's two
+    // variables, so no step can be switched off and no setting can reach Trivy another way.
+    expect(prePublish.map(stepKeys)).toEqual([
+      ["uses", "with"],
+      ["uses", "with"],
+      ["uses", "with"],
+      ["name", "uses", "with"],
+      ["name", "env", "run"],
+      ["name", "uses", "with"],
+    ]);
+    const install = prePublish[4] ?? "";
+    expect(install).toContain("name: Install Trivy (pinned, checksum verified)");
+    expect(nested(`        ${install}`, "env", 8)).toEqual([
+      "          TRIVY_ASSET: ${{ matrix.trivy }}",
+      "          TRIVY_SHA256: ${{ matrix.trivy_sha256 }}",
+    ]);
+    expect(install).toContain("sha256sum --check --strict");
+    expect(install).toContain("v${TRIVY_VERSION}/$tarball");
+    expect(stepInputs(prePublish[3] ?? "")).toEqual([
+      "context: .",
+      "platforms: linux/${{ matrix.arch }}",
+      "load: true",
+      "tags: nz-legislation-mcp:release-scan",
+    ]);
+    // The scan is the last step. Its inputs are exactly these: it fails the job on a fixable
+    // high or critical finding, and any other input (scanners, vuln-type, skip-dirs, skip-files,
+    // trivyignores, ignore-policy, trivy-config and so on) would narrow it. `cache: false`: the
+    // action restores nothing from the Actions cache, so no other job can hand this one a
+    // vulnerability database, and Trivy downloads a fresh one.
+    const scan = prePublish.at(-1) ?? "";
+    expect(scan).toMatch(
+      /^name: Scan before publishing .*\n {8}uses: aquasecurity\/trivy-action@[0-9a-f]{40} # v/u,
+    );
+    expect(stepInputs(scan)).toEqual([
+      "skip-setup-trivy: true",
+      "image-ref: nz-legislation-mcp:release-scan",
+      "severity: HIGH,CRITICAL",
+      "ignore-unfixed: true",
+      'exit-code: "1"',
+      "cache: false",
+    ]);
+    // The scanner runs before the publishing job logs in to the registry.
+    expect(publishing.findIndex((step) => step.includes("docker/login-action@"))).toBeGreaterThan(
+      scanAt,
+    );
+    // The values those steps read from the environment are the same in both workflows.
+    for (const key of ["TRIVY_VERSION", "BUILDKIT_IMAGE"]) {
+      expect(pin(workflow, key), key).toBe(pin(containerWorkflow, key));
+    }
+    expect(pin(workflow, "TRIVY_VERSION")).toMatch(/^"\d+\.\d+\.\d+"$/u);
+    expect(pin(workflow, "BUILDKIT_IMAGE")).toMatch(/@sha256:[0-9a-f]{64}$/u);
+  });
+
+  it("gives Trivy no setting from the environment or from a file in the repository (#136)", () => {
+    // Trivy reads every TRIVY_* variable as a setting, and the action's entrypoint reads
+    // TRIVY_CMD as the program to run. The only such names in either workflow are the three the
+    // install step uses.
+    const names = [...commands(workflow + containerWorkflow).matchAll(/\bTRIVY_[A-Z0-9_]+/gu)];
+    expect([...new Set(names.map((match) => match[0]))].sort()).toEqual([
+      "TRIVY_ASSET",
+      "TRIVY_SHA256",
+      "TRIVY_VERSION",
+    ]);
+    // A step could still set a variable for the steps after it by writing to $GITHUB_ENV, with a
+    // name built at run time that the check above cannot see. Neither workflow needs to.
+    expect(workflow + containerWorkflow).not.toMatch(/GITHUB_ENV/u);
+    // Variables can only be set where these tests look: release.yml has no workflow-level env,
+    // container.yml's holds the image name and the two pins, and of all the jobs only
+    // container-scan has a job-level env (pinned above).
+    expect([...topLevelKeys(workflow).keys()]).toEqual([
+      "name",
+      "on",
+      "permissions",
+      "concurrency",
+      "jobs",
+    ]);
+    expect([...topLevelKeys(containerWorkflow).keys()]).toEqual([
+      "name",
+      "on",
+      "permissions",
+      "env",
+      "jobs",
+    ]);
+    expect(
+      nested(commands(containerWorkflow), "env", 0).map((line) => line.replace(/: .*$/u, "")),
+    ).toEqual(["  IMAGE", "  BUILDKIT_IMAGE", "  TRIVY_VERSION"]);
+    const withEnv = (all: Map<string, string>): string[] =>
+      [...all.keys()].filter((name) => jobKeys(all.get(name) ?? "").has("env"));
+    expect(withEnv(all)).toEqual(["container-scan"]);
+    expect(withEnv(jobs(containerWorkflow))).toEqual([]);
+    // Trivy also reads .trivyignore, .trivyignore.yaml and trivy.yaml from the directory it runs
+    // in, which is the checked-out repository, and the action keeps Trivy's database in
+    // .cache/trivy inside it (its cache-dir default): a committed one would be used instead of a
+    // fresh download. No file or directory whose name starts with "trivy" or ".trivy" may exist
+    // anywhere in the repository, .cache included (build and dependency folders aside).
+    const ignored = new Set([".git", "node_modules", "dist", "coverage", ".e2e-dist"]);
+    const found: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+        if (ignored.has(entry.name)) continue;
+        const path = dir === "" ? entry.name : `${dir}/${entry.name}`;
+        if (/^\.?trivy/iu.test(entry.name)) found.push(path);
+        if (entry.isDirectory()) walk(path);
+      }
+    };
+    walk("");
+    expect(found).toEqual([]);
+  });
+
+  it("restores no Trivy database from the Actions cache in any scan (#136)", () => {
+    // trivy-action restores and saves its cache directory through actions/cache unless
+    // `cache: false`, and any job on a push to main can write that cache. Every scan, the pull
+    // request scan included, turns it off, and no workflow here uses actions/cache itself.
+    const scans = [
+      ...steps(job("container-scan")),
+      ...[...jobs(containerWorkflow).values()].flatMap(steps),
+    ].filter((step) => step.includes("uses: aquasecurity/trivy-action@"));
+    // The pull request scan, container-scan and the publishing scan: every use of the action.
+    expect(scans).toHaveLength(3);
+    expect(commands(workflow + containerWorkflow).split("aquasecurity/trivy-action@")).toHaveLength(
+      4,
+    );
+    for (const scan of scans) expect(stepInputs(scan), scan).toContain("cache: false");
+    expect(commands(workflow + containerWorkflow)).not.toMatch(/actions\/cache@|cache-dir:/u);
+  });
+
+  it("sees every job, and reads its permissions and environment however they are written", () => {
+    // The parser throws on anything under `jobs:` it cannot place, so these lists are complete.
+    // Every job uses only these keys, written as nested blocks where a one-line form could hide
+    // something (`permissions: write-all`, `env: { ... }`, `steps: [...]`).
+    const allowed = new Set([
+      "name",
+      "needs",
+      "if",
+      "strategy",
+      "runs-on",
+      "timeout-minutes",
+      "environment",
+      "permissions",
+      "outputs",
+      "env",
+      "steps",
+      "uses",
+      "with",
+    ]);
+    const blocks = ["strategy", "permissions", "outputs", "env", "steps", "with"];
+    for (const [file, text] of [
+      ["release.yml", workflow],
+      ["container.yml", containerWorkflow],
+    ] as const) {
+      // Without a job-level `permissions`, a job gets the workflow's: read-only.
+      expect(topLevelKeys(text).get("permissions"), file).toBe("");
+      expect(nested(commands(text), "permissions", 0), file).toEqual(["  contents: read"]);
+      for (const [name, body] of jobs(text)) {
+        const keys = jobKeys(body);
+        expect(
+          [...keys.keys()].filter((key) => !allowed.has(key)),
+          `${file} ${name}`,
+        ).toEqual([]);
+        for (const key of blocks) expect(keys.get(key) ?? "", `${file} ${name} ${key}`).toBe("");
+      }
+      // No YAML anchor, alias or merge key, which could bring in keys these tests do not see.
+      const shell = new Set(runLines(text).map(({ line }) => line));
+      const yaml = text.split("\n").filter((line, i) => !shell.has(i + 1) && !/^\s*#/u.test(line));
+      expect(
+        yaml.filter((line) => /(?:^|\s)[&*][A-Za-z_]|<<:/u.test(line)),
+        file,
+      ).toEqual([]);
+    }
+  });
+
+  it("lets no publishing job start unless both architectures were scanned (#136)", () => {
+    // A publishing job is one that holds any permission beyond read (or `permissions` in a
+    // one-line form such as write-all), uses an environment other than `release-pr` in any
+    // form, or calls another workflow. A new one must be added here, and must wait for the scan.
+    const publishes = (body: string): boolean => {
+      const keys = jobKeys(body);
+      const writes =
+        (keys.get("permissions") ?? "") !== "" ||
+        nested(body, "permissions", 4).some((line) => !/^ {6}[a-z-]+: (?:read|none)$/u.test(line));
+      const environment = keys.get("environment");
+      return (
+        writes || (environment !== undefined && environment !== "release-pr") || keys.has("uses")
+      );
+    };
+    const publishing = [...all.keys()].filter((name) => publishes(job(name)));
+    expect(publishing).toEqual(["npm", "bundle", "container", "publish-release"]);
+    // The three that publish each name the scan themselves, so none relies on another's needs.
+    for (const name of ["npm", "bundle", "container"]) {
+      expect(needs(job(name)), name).toContain("container-scan");
+    }
+    for (const name of publishing) expect([...ancestors(name)], name).toContain("container-scan");
+    // Default deny: every job waits for the scan except these four, which hold no publishing
+    // right, and the scan itself.
+    const before = ["release-please", "sync-release-pr", "pack", "bundle-build", "container-scan"];
+    for (const name of all.keys()) {
+      if (before.includes(name)) continue;
+      expect([...ancestors(name)], name).toContain("container-scan");
+    }
+    // A job runs only if every job it needs succeeded, unless its own condition says otherwise:
+    // so no publishing job has a condition, and nothing in the workflow overrides a failure.
+    const conditional = [...all.keys()].filter((name) => jobKeys(job(name)).has("if"));
+    expect(conditional).toEqual(["release-please", "sync-release-pr", "pack", "container-scan"]);
+    expect(commands(workflow)).not.toMatch(
+      /always\(\)|cancelled\(\)|failure\(\)|continue-on-error/u,
+    );
+    // The same holds inside the called workflow for the jobs that publish, and no step of
+    // theirs has a condition.
+    for (const name of ["build", "merge"]) {
+      expect(called(name), name).not.toMatch(
+        /always\(\)|cancelled\(\)|failure\(\)|continue-on-error/u,
+      );
+      for (const step of steps(called(name))) expect(stepKeys(step), name).not.toContain("if");
+    }
+    expect([...jobs(containerWorkflow).keys()]).toEqual(["scan", "build", "merge"]);
+    expect([...jobKeys(called("build")).keys()]).toEqual([
+      "name",
+      "if",
+      "strategy",
+      "runs-on",
+      "timeout-minutes",
+      "environment",
+      "permissions",
+      "steps",
+    ]);
+    expect(jobKeys(called("build")).get("if")).toBe("github.event_name != 'pull_request'");
+    expect(jobKeys(called("merge")).has("if")).toBe(false);
+    expect(needs(called("merge"))).toEqual(["build"]);
   });
 
   it("publishes the tarball by local path, and CI dry-runs the same command (#77)", () => {

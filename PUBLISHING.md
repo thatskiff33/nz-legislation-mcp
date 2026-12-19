@@ -18,6 +18,17 @@ run can be cancelled from the Actions page before anything leaves GitHub.
      tool starts after packing other than the artifact upload. The tarball's name and SHA-256
      are passed to later jobs as job outputs, which no later job can change, and printed in the
      job summary.
+   - `container-scan` (no publishing rights) starts at the same time as `pack`. It builds the
+     container image from the release tag for `linux/amd64` and `linux/arm64`, each on its own
+     native runner, and scans each with Trivy, using the same Trivy version, checksum check and
+     settings as the scan in the publishing job (a test compares the two). Every Trivy scan
+     downloads its vulnerability database in its own job; none restores one from the Actions
+     cache. It pushes nothing to a registry and uploads no artifact. It does not use the
+     `release` environment, so it runs before that environment's gates, and its result is on
+     the workflow run page before any publishing job asks to start. npm, the bundle and the
+     container each need it: if either architecture fails to build or fails its scan, none of
+     them starts and nothing is published (#136; added on 19 December 2026 and not yet run in a
+     release).
    - `bundle-build` (no publishing rights) verifies the tarball against that checksum and builds
      the Claude Desktop bundle from it with the standard `zip` command: no third-party tool runs
      in a release. It cannot change what npm publishes: tampering with the tarball artifact fails
@@ -32,7 +43,9 @@ run can be cancelled from the Actions page before anything leaves GitHub.
      - Claude Desktop bundle: attached to the draft GitHub release with SHA-256 checksums.
      - Container: each architecture (`linux/amd64`, `linux/arm64`) is built from the release tag
        on its own native runner (inside BuildKit, without access to the publishing credentials),
-       scanned, and pushed by digest with an SBOM and provenance. A merge job then tags the
+       scanned, and pushed by digest with an SBOM and provenance. This is a second build and a
+       second scan: the images `container-scan` built are not kept, so the image that is pushed
+       is scanned just before its push. A merge job then installs cosign, tags the
        multi-architecture image on `ghcr.io/thatskiff33/nz-legislation-mcp` and signs it with
        cosign (keyless). The digests are printed in the job summaries.
 4. `publish-release` publishes the draft GitHub release once npm, the bundle and the container
@@ -58,8 +71,9 @@ version is on npm. release-please cannot edit part of a string, so a small job
 ## If a release fails part-way
 
 The GitHub release stays a draft until npm, the bundle and the container are all out, so no
-half-finished GitHub release is shown. npm and the container wait for the bundle build, so a
-failed build or bundle stops everything before anything is published.
+half-finished GitHub release is shown. npm, the bundle and the container wait for the bundle
+build and for `container-scan`, so a failed build, bundle or container scan stops everything
+before anything is published.
 
 **Keep the tag.** release-please finds the previous release by its tag. Deleting the tag makes it
 rebuild the changelog from the whole history. (This, and the skipped version number below, come
@@ -70,9 +84,18 @@ Each publishing job waits on its own timer, so a cancelled run may have publishe
 already. Use the second case below if npm published, even if another job failed or was
 cancelled.
 
-- **Build or bundle failed, or the run was cancelled before any publishing job ran:** nothing
-  was published.
-  - If re-running the failed jobs from the workflow run can fix it, do that.
+Where this section says to re-run, use "Re-run failed jobs" on the workflow run, not "Re-run all
+jobs". GitHub re-runs the failed jobs and the jobs that depend on them, with the same commit and
+ref; the jobs that are not re-run keep their outputs, such as the tag and the checksums. "Re-run
+all jobs" would run `release-please` again on the same commit. We expect it then to report no new
+release, so that every later job is skipped, but this has not been tested.
+
+- **Build, bundle or `container-scan` failed, or the run was cancelled before any publishing job
+  ran:** nothing was published.
+  - If re-running the failed jobs from the workflow run can fix it, do that. That can fix a
+    `container-scan` that failed on a download or a runner. Do not expect it to fix one that
+    failed on a vulnerability finding: a re-run scans the same source. Use the next step (the
+    fix may be, for example, a newer base image digest in the `Dockerfile`).
   - Otherwise, delete only the draft release (`gh release delete <tag>`, without
     `--cleanup-tag`), fix the problem on `main`, and release again. The next release pull
     request is for the next version; the failed version number is skipped.
@@ -88,6 +111,12 @@ cancelled.
   Re-run the failed jobs (each leg replaces its digest record; the merge checks there are exactly
   two). If the release is abandoned, delete the untagged versions from the package's page on
   GitHub.
+  - The scan inside a container build can still fail after `container-scan` passed in the same
+    run, for example on a finding added to Trivy's vulnerability database during the wait (the
+    publishing scan downloads the database again after the wait). npm and the bundle may then
+    already be out (the second case above). A re-run repeats the scan. If the finding is real,
+    that version has no image, as happened to 1.0.2 on 10 November 2026 UTC (11 November NZ
+    time; #99): fix it on `main` and release again.
 
 ## One-time setup (before the first release)
 
