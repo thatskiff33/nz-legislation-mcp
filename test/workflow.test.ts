@@ -2,7 +2,7 @@
 // show it sees every job id GitHub accepts and refuses what it cannot place, so a job cannot be
 // hidden from the release tests by how it is written.
 import { describe, expect, it } from "vitest";
-import { jobKeys, jobs, needs, stepKeys, steps, topLevelKeys } from "./workflow.js";
+import { jobKeys, jobs, needs, runLines, stepKeys, steps, topLevelKeys } from "./workflow.js";
 
 const file = (body: string): string => `name: Test\non:\n  push:\njobs:\n${body}`;
 const job = "    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n";
@@ -40,6 +40,20 @@ describe("workflow helpers", () => {
     expect(() => jobs("name: Test\n")).toThrow("exactly one");
     expect(() => jobs(`jobs:\n  x:\n${job}jobs:\n`)).toThrow("exactly one");
   });
+
+  it.each(["|", "|-", "|+", ">", ">-", "|2", "| # a comment"])(
+    "reads every line of a run: %s block as shell",
+    (indicator) => {
+      const lines = runLines(
+        `      - run: ${indicator}\n          echo one\n          echo \${{ x }}`,
+      );
+      expect(lines.map(({ text }) => text.trim())).toEqual([
+        indicator,
+        "echo one",
+        "echo ${{ x }}",
+      ]);
+    },
+  );
 
   it("refuses keys it cannot read plainly", () => {
     expect(() => topLevelKeys('name: Test\n"on": push\n')).toThrow("not a plain key");

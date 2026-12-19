@@ -1,8 +1,9 @@
 name: Scheduled security checks
 
 # Between releases, nothing else looks again at what is already published (issue #132). Every day
-# this workflow audits the dependencies of main and scans the newest published container image.
-# When either check does not pass, it opens one issue, or comments on the one already open.
+# this workflow audits the dependencies of main, scans the newest published container image, and
+# checks that every published image tag points to an image signed by the release. When a check
+# does not pass, it opens one issue, or comments on the one already open.
 #
 # GitHub runs a scheduled workflow from the default branch only, and in a public repository turns
 # it off when the repository has had no activity for 60 days (docs/development.md).
@@ -16,9 +17,10 @@ on:
 # No job gets a permission it does not ask for.
 permissions: {}
 
-# One run at a time, so that two runs cannot both find no open issue and open two.
+# One run at a time on each branch, so that two runs on main cannot both find no open issue and
+# open two. A run on another branch opens no issue, and cannot hold up or displace one on main.
 concurrency:
-  group: scheduled-security
+  group: scheduled-security-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -70,7 +72,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     # None: the image is public and is read without credentials, and nothing is checked out.
-    # (The Trivy action keeps its vulnerability database in the Actions cache, as in the release.)
     permissions: {}
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -111,20 +112,118 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
-          # No Actions cache, as in the release's scans (container.yml): the database is downloaded
-          # fresh, and a run on main never saves one that a release scan could restore.
+          # No Actions cache, as in the release's scans (container.yml, release.yml): Trivy
+          # downloads its database fresh, and a run on main saves nothing to the Actions cache of
+          # the default branch.
           cache: false
+
+  # Every tag of the published image must point to an image that container.yml, run from main,
+  # signed (owner decision, 19 December 2026, #135): a tag moved by anything else is found within a
+  # day. This detects; it does not prevent. Users are still told to verify and pin a digest
+  # (docs/self-hosting.md). The identity and issuer are those docs/self-hosting.md tells users to
+  # check; test/scheduled-security.test.ts fails if they differ.
+  signatures:
+    name: check the signature of every published tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # None: the tag list and the images are public, and nothing is checked out.
+    permissions: {}
+    env:
+      # cosign 3.1.6 fixes GHSA-8984-84r5-8mvx in `cosign verify` (3.1.5 and earlier are affected).
+      # Released 25 November 2026; the SHA-256 is the release's checksum for cosign-linux-amd64.
+      COSIGN_VERSION: "3.1.6"
+      COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+      CERT_ISSUER: https://token.actions.githubusercontent.com
+      CERT_IDENTITY: https://github.com/thatskiff33/nz-legislation-mcp/.github/workflows/container.yml@refs/heads/main
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      # From cosign's GitHub release, checked against a pinned SHA-256, as Trivy is installed.
+      # Not cosign-installer: its default cosign lags (v4.1.3 installs 3.1.4, v4.1.4 installs 3.1.5),
+      # and both have the flaw fixed in 3.1.6.
+      - name: Install cosign (pinned, checksum verified)
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "$COSIGN_SHA256  $RUNNER_TEMP/cosign" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/cosign-bin"
+          install -m 0755 "$RUNNER_TEMP/cosign" "$RUNNER_TEMP/cosign-bin/cosign"
+          echo "$RUNNER_TEMP/cosign-bin" >> "$GITHUB_PATH"
+      - name: Verify the signature of every published tag
+        run: |
+          set -euo pipefail
+          repo="${IMAGE#ghcr.io/}"
+          # The registry's list of tags, read anonymously. The pull token goes from the first
+          # request to the second through a pipe, so it is never in a variable, a file or the log.
+          curl -fsS --retry 3 "https://ghcr.io/token?scope=repository:$repo:pull" \
+            | jq -r '.token | strings | "Authorization: Bearer " + .' \
+            | curl -fsS --retry 3 -H @- -D "$RUNNER_TEMP/tags.headers" -o "$RUNNER_TEMP/tags.json" \
+              "https://ghcr.io/v2/$repo/tags/list?n=1000"
+          # A Link header means more tags than this one page holds: they would go unchecked.
+          if grep -qi '^link:' "$RUNNER_TEMP/tags.headers"; then
+            echo "The tag list has more than one page" >&2
+            exit 1
+          fi
+          jq -e '.tags | type == "array" and all(type == "string")' "$RUNNER_TEMP/tags.json" > /dev/null \
+            || { echo "The registry did not return a list of tags" >&2; exit 1; }
+          # Tag names are sorted into three kinds, matched as whole strings (\A and \z, because
+          # jq's ^ and $ also match at a line break): the signatures and attestations cosign
+          # stores (skipped: they are what is checked), release versions and "latest" (checked),
+          # and anything else (a failure). Names are not printed, so none can be read as a
+          # workflow command; the count of other tags is.
+          signature='sha256-[0-9a-f]{64}(?:\.(?:sig|att|sbom))?'
+          release='latest|[0-9]+\.[0-9]+(?:\.[0-9]+)?'
+          other="$(jq --arg s "$signature" --arg r "$release" \
+            '[.tags[] | select(test("\\A(?:" + $s + "|" + $r + ")\\z") | not)] | length' "$RUNNER_TEMP/tags.json")"
+          mapfile -t tags < <(jq -r --arg r "$release" '.tags[] | select(test("\\A(?:" + $r + ")\\z"))' "$RUNNER_TEMP/tags.json")
+          failed=0
+          if [[ "$other" != 0 ]]; then
+            echo "The registry has $other tag(s) that are not a release version, latest or a signature" >&2
+            failed=1
+          fi
+          if [[ " ${tags[*]} " != *" latest "* ]]; then
+            echo "The registry has no latest tag" >&2
+            failed=1
+          fi
+          echo "| Tag | Digest | Signed by container.yml on main |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+          for tag in "${tags[@]}"; do
+            # The index digest, read as docs/self-hosting.md tells users to read it.
+            digest="$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{json .Manifest}}' | jq -r '.digest')" || digest=""
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "$IMAGE:$tag could not be resolved to a digest" >&2
+              echo "| $tag | not resolved | no |" >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+            # Up to three tries: cosign's downloads of Sigstore's trust data can fail for a moment.
+            verified=no
+            for attempt in 1 2 3; do
+              if cosign verify "$IMAGE@$digest" --certificate-oidc-issuer "$CERT_ISSUER" --certificate-identity "$CERT_IDENTITY" > /dev/null; then
+                verified=yes
+                break
+              fi
+              if (( attempt < 3 )); then sleep 15; fi
+            done
+            echo "| $tag | $digest | $verified |" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$verified" != yes ]]; then
+              echo "$IMAGE:$tag ($digest) did not verify" >&2
+              failed=1
+            fi
+          done
+          if (( failed )); then exit 1; fi
 
   # One issue, found again by its exact title and its author (this workflow's own token), so an
   # issue someone else opens under the same title is never taken for it. The text is fixed wording
-  # plus this run's address and each check's result. Nothing from an advisory or from the scanner's
-  # output is copied in: an outsider can influence that text.
+  # plus this run's address and each check's result. Nothing from an advisory, the scanner's output
+  # or the registry's tag list is copied in: an outsider can influence that text.
   report:
     name: report a failure
-    needs: [audit, scan]
+    needs: [audit, scan, signatures]
     # Runs on main only (every scheduled run is on main), when a check did not pass. always() so
     # that a check stopped by its timeout or cancelled is reported too.
-    if: ${{ always() && github.ref == 'refs/heads/main' && (needs.audit.result != 'success' || needs.scan.result != 'success') }}
+    if: ${{ always() && github.ref == 'refs/heads/main' && (needs.audit.result != 'success' || needs.scan.result != 'success' || needs.signatures.result != 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -138,11 +237,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AUDIT_RESULT: ${{ needs.audit.result }}
           SCAN_RESULT: ${{ needs.scan.result }}
+          SIGNATURES_RESULT: ${{ needs.signatures.result }}
           ISSUE_TITLE: Scheduled security checks failed
         run: |
           set -euo pipefail
           # A job result is one of four words set by GitHub; anything else stops here.
-          for result in "$AUDIT_RESULT" "$SCAN_RESULT"; do
+          for result in "$AUDIT_RESULT" "$SCAN_RESULT" "$SIGNATURES_RESULT"; do
             [[ "$result" =~ ^(success|failure|cancelled|skipped)$ ]] || { echo "Unexpected job result" >&2; exit 1; }
           done
           body="$(printf '%s\n' \
@@ -150,6 +250,7 @@ jobs:
             "" \
             "- Dependency audit of main: $AUDIT_RESULT" \
             "- Scan of the newest published container image (linux/amd64 and linux/arm64): $SCAN_RESULT" \
+            "- Signatures of the published image tags: $SIGNATURES_RESULT" \
             "" \
             "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             "" \
@@ -158,12 +259,15 @@ jobs:
           numbers="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&sort=created&direction=asc&per_page=100" \
             | jq -r --arg title "$ISSUE_TITLE" '.[] | select(has("pull_request") | not) | select(.title == $title and .user.login == "github-actions[bot]") | .number')"
           number="${numbers%%$'\n'*}"
-          # jq writes the request as JSON, so the text is only ever data.
+          # jq writes the request as JSON, so the text is only ever data. GitHub drops the labels
+          # of a new issue, without an error, when the token cannot set them, so a new issue
+          # without the security label fails this step.
           if [[ -n "$number" ]]; then
             [[ "$number" =~ ^[0-9]+$ ]] || { echo "Not an issue number" >&2; exit 1; }
             jq -n --arg body "$body" '{body: $body}' \
               | gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" --input - --jq '.html_url'
           else
             jq -n --arg title "$ISSUE_TITLE" --arg body "$body" '{title: $title, body: $body, labels: ["security"]}' \
-              | gh api --method POST "repos/$GITHUB_REPOSITORY/issues" --input - --jq '.html_url'
+              | gh api --method POST "repos/$GITHUB_REPOSITORY/issues" --input - \
+                --jq 'if any(.labels[]; .name == "security") then .html_url else error("opened without the security label") end'
           fi

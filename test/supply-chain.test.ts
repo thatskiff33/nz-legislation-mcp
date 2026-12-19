@@ -68,7 +68,19 @@ function daysBetween(from: string, to: string): number {
  */
 function waiverProblems(workspace: string): string[] {
   const lines = workspace.split("\n");
-  const keys = lines.flatMap((line, i) => (/^minimumReleaseAgeExclude\b/u.test(line) ? [i] : []));
+  // Every top-level line is a plain key, so the setting cannot be written in a form this function
+  // would not find (a quoted or escaped key, a `? ` key, a merge key, a second document).
+  const unplain = lines.flatMap((line, i) =>
+    /^[^\s#-]/u.test(line) && !/^[A-Za-z][A-Za-z0-9]*:(?: |$)/u.test(line) ? [i] : [],
+  );
+  if (unplain.length > 0) {
+    return unplain.map((i) => `line ${String(i + 1)}: not a plain top-level key`);
+  }
+  // Any line that is not a comment and names the setting, however it is written
+  // (minimumReleaseAgeExcludePrune is a different pnpm option).
+  const keys = lines.flatMap((line, i) =>
+    !/^\s*#/u.test(line) && /minimumReleaseAgeExclude(?!Prune)/u.test(line) ? [i] : [],
+  );
   if (keys.length === 0) return [];
   const start = keys[0] ?? 0;
   if (keys.length > 1) return ["minimumReleaseAgeExclude appears more than once"];
@@ -83,8 +95,10 @@ function waiverProblems(workspace: string): string[] {
   let pending = false; // a waiver line is waiting for its entry
   for (let i = start + 1; i < lines.length; i += 1) {
     const line = lines[i] ?? "";
-    // The list ends at the next top-level key or comment ("- x" at the margin is still the list).
-    if (line.trim() !== "" && !/^[ -]/u.test(line)) break;
+    // The list runs to the next top-level key. YAML ignores comments, so a comment does not end
+    // it: one at the margin is inside the list, and refused below like any other line that is not
+    // a waiver line or an entry. ("- x" at the margin is still the list.)
+    if (/^[^\s#-]/u.test(line)) break;
     const at = `line ${String(i + 1)}`;
     const waiver = WAIVER.exec(line);
     if (pending && !ENTRY.test(line)) {
@@ -115,8 +129,12 @@ describe("the 14-day wait on new package versions (pnpm-workspace.yaml)", () => 
 
   it("is 14 days, enforced, and checked again for every entry of the lockfile", () => {
     expect(workspace).toMatch(/^minimumReleaseAge: 20160$/mu);
-    // The settings that would switch the check off for everything (pnpm 11 documentation).
-    expect(workspace).not.toMatch(/^(?:minimumReleaseAgeStrict|trustLockfile)\b/mu);
+    // The settings that would switch the check off for everything (pnpm 11 documentation), and
+    // the one that lets through a version whose publish time the registry does not give (off
+    // unless set to true, in pnpm 11.27.1's source).
+    expect(workspace).not.toMatch(
+      /^(?:minimumReleaseAgeStrict|trustLockfile|minimumReleaseAgeIgnoreMissingTime)\b/mu,
+    );
   });
 
   it("has no waiver that is not one exact version with its advisory, issue and dates", () => {
@@ -151,6 +169,26 @@ describe("the 14-day wait on new package versions (pnpm-workspace.yaml)", () => 
       one.replace(".\n  - sax", ".\n\n  # note\n  - sax"),
     ],
     ["a list written on one line", "minimumReleaseAgeExclude: [sax@1.8.1]\n"],
+    ["a quoted key with a list on one line", '"minimumReleaseAgeExclude": [caniuse-lite]\n'],
+    [
+      "a quoted key with a block list",
+      one.replace("minimumReleaseAgeExclude:", "'minimumReleaseAgeExclude':"),
+    ],
+    ["an escaped key", '"minimumReleaseAge\\x45xclude": [sax]\n'],
+    ["a complex key", "? minimumReleaseAgeExclude\n: [sax]\n"],
+    ["a merge key", "<<: { minimumReleaseAgeExclude: [sax] }\n"],
+    ["a flow list on the next line", "minimumReleaseAgeExclude:\n  [sax@1.8.1]\n"],
+    ["a flow list over several lines", "minimumReleaseAgeExclude: [\n  sax,\n]\n"],
+    [
+      "an entry that continues on the next line",
+      one.replace("sax@1.8.1\n", "sax@1.8.1\n    || 1.8.2\n"),
+    ],
+    ["a nested list", one.replace("- sax@1.8.1", "- [sax, zod]")],
+    [
+      "a comment at the margin, with the list carrying on below it",
+      `${one}# A comment at the margin does not end a YAML list.\n  - caniuse-lite\n`,
+    ],
+    ["a second document", `minimumReleaseAge: 20160\n---\nminimumReleaseAgeExclude:\n  - sax\n`],
     ["an empty list", "minimumReleaseAgeExclude:\nstrictDepBuilds: true\n"],
     ["the key twice", `${one}${one}`],
   ])("refuses %s", (_name, text) => {
