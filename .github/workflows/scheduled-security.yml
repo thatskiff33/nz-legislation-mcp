@@ -111,6 +111,9 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+          # No Actions cache, as in the release's scans (container.yml): the database is downloaded
+          # fresh, and a run on main never saves one that a release scan could restore.
+          cache: false
 
   # One issue, found again by its exact title and its author (this workflow's own token), so an
   # issue someone else opens under the same title is never taken for it. The text is fixed wording

@@ -131,6 +131,7 @@ describe("scheduled security workflow", () => {
         "          severity: HIGH,CRITICAL",
         "          ignore-unfixed: true",
         '          exit-code: "1"',
+        "          cache: false",
       ]);
       // The scan step must be able to fail the job, and nothing in it is switched off.
       expect(scan).not.toMatch(/continue-on-error|\|\| true/u);

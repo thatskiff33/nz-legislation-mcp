@@ -29,6 +29,8 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
   # BuildKit, pinned by digest (setup-buildx would otherwise pull a mutable tag). Update by hand:
   # pick a moby/buildkit release at least 14 days old and copy its index digest from Docker Hub.
+  # release.yml's container-scan job repeats this pin, the Trivy version and the Trivy checksums
+  # (a caller's job cannot read this env); a test fails if they differ.
   BUILDKIT_IMAGE: moby/buildkit:v0.34.1@sha256:99368f3e46177c6405b9740e4461d91cee004128daeecca78d4ceac50ec1da5c
   TRIVY_VERSION: "0.70.0"
 
@@ -94,6 +96,10 @@ jobs:
           exit-code: "1"
           format: sarif
           output: trivy.sarif
+          # No Actions cache, as in the publishing scan below and release.yml's container-scan:
+          # every scan here downloads the vulnerability database fresh, so none depends on what
+          # another run saved.
+          cache: false
       - if: always() && github.event.pull_request.head.repo.full_name == github.repository
         uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
@@ -120,7 +126,8 @@ jobs:
             trivy_sha256: 2f6bb988b553a1bbac6bdd1ce890f5e412439564e17522b88a4541b4f364fc8d
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    # Publishing waits out the "release" environment's 30-minute timer (the cancel window).
+    # Publishing waits on the "release" environment: the owner's approval and a 30-minute timer
+    # (the cancel window).
     environment: release
     permissions:
       contents: read
@@ -155,6 +162,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/trivy-bin"
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/trivy-bin" trivy
           echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
+      # release.yml's container-scan job has already run these steps, up to and including this
+      # scan, for both architectures before any publishing job could start (#136). This scan stays
+      # because that job's images were thrown away: the image pushed below is built again here,
+      # after the wait, and must be scanned before the push.
       - name: Scan before publishing (fail on fixable high or critical vulnerabilities)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -163,6 +174,13 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+          # No Actions cache (#136). By default the action restores a cached Trivy directory (the
+          # vulnerability database, the record of how fresh it is, and Trivy's layer cache) that
+          # an earlier job saved, and this job can publish: a job with no publishing rights could
+          # otherwise hand it a database that lets a vulnerable image pass. With the cache off,
+          # nothing is restored or saved and Trivy downloads its database fresh in this job. The
+          # scan fails if that download fails.
+          cache: false
       # Registry login only after the scan, so the scanner never runs with credentials on disk.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -227,6 +245,10 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: image=${{ env.BUILDKIT_IMAGE }}
+      # cosign is installed before the registry login and before any tag exists (#136): if its
+      # download fails, the job stops with nothing tagged, not with tags pushed and unsigned. No
+      # step between here and the signing step uses it.
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -274,7 +296,6 @@ jobs:
           }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Multi-architecture image: $IMAGE@$digest" >> "$GITHUB_STEP_SUMMARY"
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
       # --recursive also signs each platform image in the index.
       - name: Sign the image (keyless, by digest)
         env:
