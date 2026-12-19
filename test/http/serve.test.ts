@@ -168,7 +168,7 @@ describe("serveHttp", () => {
     expect(t.stderr.join("").split('"message":"access token refused"')).toHaveLength(2);
   });
 
-  it("fetches signing keys from the key set address, and refuses tokens while it is failing", async () => {
+  it("fetches signing keys from the key set address, backs off while it is failing, and logs both without the token", async () => {
     const k = await testKeys();
     let working = false;
     const server = await keyServer((res) => {
@@ -176,19 +176,60 @@ describe("serveHttp", () => {
       else res.writeHead(500).end();
     });
     try {
-      const { t, post } = await startWithKeySet(server.url);
+      // The clock is stopped, so the 5 seconds of back-off are exact.
+      const T0 = Date.parse("2026-12-19T00:00:00Z");
+      vi.useFakeTimers({ toFake: ["Date"], now: T0 });
+      const { t, post, send } = await startWithKeySet(server.url);
       const token = await k.mint({ sub: "me" });
+      /** The "access token refused" records in the operator log, whole. */
+      const refusedRecords = (): unknown[] =>
+        t.stderr
+          .join("")
+          .split("\n")
+          .filter((line) => line.includes('"message":"access token refused"'))
+          .map((line) => JSON.parse(line) as unknown);
+      /** A whole record: the error class and code, and what the logger adds to every record. */
+      const record = (error: string, code: string) => ({
+        error,
+        code,
+        time: "2026-12-19T00:00:00.000Z",
+        level: "warn",
+        message: "access token refused",
+      });
+      const failure = record("JOSEError", "ERR_JOSE_GENERIC");
       // A valid token cannot be checked without keys, so it is refused, and the log says why.
-      expectInvalidToken(await post(token), NOT_VALID);
-      const logged = t.stderr.join("");
-      expect(logged).toContain('"message":"access token refused"');
-      expect(logged).toContain('"error":"JOSEError","code":"ERR_JOSE_GENERIC"');
-      expect(logged).not.toContain(token);
-      // Once the key set answers again, the same token is served.
+      const failed = await post(token);
+      expectInvalidToken(failed, NOT_VALID);
+      expect(refusedRecords()).toEqual([failure]);
+      expect(server.hits()).toBe(1);
+      // The key set answers again, but for 5 seconds it is not asked: the token is still refused,
+      // and the log names the back-off (one record for the two refusals: records are throttled).
       working = true;
+      const backedOff = await post(token);
+      expectInvalidToken(backedOff, NOT_VALID);
+      vi.setSystemTime(T0 + 4999);
+      expectInvalidToken(await post(token), NOT_VALID);
+      expect(server.hits()).toBe(1);
+      expect(refusedRecords()).toEqual([failure, record("KeySetBackoff", "key_set_backoff")]);
+      expect(t.stderr.join("")).not.toContain(token);
+      // The client is told no more than for any other token that is not valid: the status, the
+      // headers and the body are those a token that is not a JWT gets.
+      const seen = async (response: Response | undefined) => ({
+        status: response?.status,
+        headers: [...(response?.headers ?? [])],
+        body: await response?.text(),
+      });
+      const junk = await seen(await send("Bearer not.a.jwt"));
+      expect(junk.status).toBe(401);
+      expect(junk.body).toContain("invalid_token");
+      expect(await seen(failed)).toEqual(junk);
+      expect(await seen(backedOff)).toEqual(junk);
+      // Once the back-off has passed, the same token is served.
+      vi.setSystemTime(T0 + 5000);
       expect((await post(token))?.status).toBe(200);
       expect(server.hits()).toBe(2);
     } finally {
+      vi.useRealTimers();
       await server.close();
     }
   });
