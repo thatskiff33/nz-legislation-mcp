@@ -11,16 +11,20 @@
 
 ## Commands
 
-| Command             | What it does                                                                                                      |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `pnpm install`      | Install dependencies. Refuses packages younger than 14 days and blocks install scripts.                           |
-| `pnpm check`        | The main CI check: typecheck, lint, format check, dead-code check (knip), tests with 100% coverage, build.        |
-| `pnpm check:static` | The static part of `pnpm check`: typecheck, lint, format check and dead-code check (knip).                        |
-| `pnpm test`         | Tests with coverage.                                                                                              |
-| `pnpm test:watch`   | Tests in watch mode.                                                                                              |
-| `pnpm format`       | Format all files with Prettier.                                                                                   |
-| `pnpm build`        | Compile `src/` to `dist/`.                                                                                        |
-| `pnpm generate`     | Regenerate the generated files (client docs, plugin, bundle and registry manifests) after changing their sources. |
+| Command             | What it does                                                                                                                                         |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm install`      | Install dependencies. Refuses packages younger than 14 days and blocks install scripts.                                                              |
+| `pnpm check`        | The main CI check: typecheck, lint, format check, dead-code check (knip), tests with 100% coverage, build.                                           |
+| `pnpm check:static` | The static part of `pnpm check`: typecheck, lint, format check and dead-code check (knip).                                                           |
+| `pnpm test`         | Tests with coverage.                                                                                                                                 |
+| `pnpm test:watch`   | Tests in watch mode.                                                                                                                                 |
+| `pnpm format`       | Format all files with Prettier.                                                                                                                      |
+| `pnpm build`        | Compile `src/` to `dist/`.                                                                                                                           |
+| `pnpm generate`     | Regenerate the generated files (client docs, plugin, bundle and registry manifests, and the snapshot of the MCP lists) after changing their sources. |
+
+## Snapshot of the MCP lists
+
+`spec/mcp-lists.json` holds what the server answers to `tools/list`, `resources/list`, `resources/templates/list` and `prompts/list`, including the JSON Schemas the SDK writes from the zod schemas. `test/generated.test.ts` compares it with a running server, so a change to what the server lists for a tool, a resource template or a prompt (names, titles, descriptions, schemas, annotations, template addresses, prompt arguments), or an SDK update that writes the schemas differently, fails `pnpm check` until you run `pnpm generate` and commit the result; read the diff before you do. What a tool does and the text a prompt returns are not in the lists. See `spec/README.md`.
 
 ## Toolchain notes
 
