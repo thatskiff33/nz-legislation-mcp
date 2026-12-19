@@ -1,7 +1,7 @@
 // Release pipeline guarantees that must not regress (issue #36). The workflow is read as text:
 // each top-level job is the block from its "  <name>:" line to the next one. The last block checks
 // what the published package asks npm to install (issue #127).
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getFileInfo } from "prettier";
 import { describe, expect, it } from "vitest";
@@ -317,15 +317,21 @@ describe("runtime dependencies (issue #127)", () => {
     for (const kind of OTHER_KINDS) expect(pkg[kind], kind).toBeUndefined();
   });
 
-  it("has no pnpm overrides, so CI, the bundle and the container get the tree npm users get", () => {
-    // An override changes what pnpm installs (and so what CI tests, and what the mcpb bundle and
-    // the container ship) but not what npm installs from the published package. pnpm 11 reads
-    // overrides only from pnpm-workspace.yaml and records them in the lockfile; it ignores the
-    // "pnpm", "overrides" and "resolutions" fields of package.json (pnpm 11.27.1, checked on
-    // 20 December 2026). A dev-only override is refused too: none is needed today, and allowing
-    // one would mean telling dev-only from runtime packages here, a decision for when one is needed.
-    const topLevelOverrides = /^overrides:/mu;
-    expect(readFileSync(join(ROOT, "pnpm-workspace.yaml"), "utf8")).not.toMatch(topLevelOverrides);
-    expect(readFileSync(join(ROOT, "pnpm-lock.yaml"), "utf8")).not.toMatch(topLevelOverrides);
+  it("has no pnpm overrides or hooks, so CI, the bundle and the container get the tree npm users get", () => {
+    // An override, a package extension, a patch or a pnpmfile hook changes what pnpm installs (and
+    // so what CI tests, and what the mcpb bundle and the container ship) but not what npm installs
+    // from the published package. pnpm 11 reads these from pnpm-workspace.yaml and a pnpmfile, and
+    // records them in the lockfile (overrides as `overrides:`, a package extension as
+    // `packageExtensionsChecksum:`, a pnpmfile as `pnpmfileChecksum:`); it ignores the "pnpm",
+    // "overrides" and "resolutions" fields of package.json (pnpm 11.27.1, checked on 20 December
+    // 2026). A dev-only one is refused too: none is needed today, and allowing one would mean
+    // telling dev-only from runtime packages here, a decision for when one is needed.
+    expect(readFileSync(join(ROOT, "pnpm-workspace.yaml"), "utf8")).not.toMatch(
+      /^(?:overrides|packageExtensions|patchedDependencies|pnpmfile|globalPnpmfile):/mu,
+    );
+    expect(readFileSync(join(ROOT, "pnpm-lock.yaml"), "utf8")).not.toMatch(
+      /^(?:overrides|packageExtensionsChecksum|patchedDependencies|pnpmfileChecksum):/mu,
+    );
+    expect(readdirSync(ROOT).filter((name) => name.startsWith(".pnpmfile."))).toEqual([]);
   });
 });

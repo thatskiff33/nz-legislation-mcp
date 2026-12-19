@@ -147,7 +147,7 @@ Any MCP client that can start a local (stdio) server can use it: the command is 
 
 ## Pinning a version
 
-The `npx` commands and settings above name no version, so `npx` checks npm at each start and runs the latest release, unless a copy is installed globally or in the current folder. To stay on one release, write its version after the package name, wherever `nz-legislation-mcp` follows `-y` in a command or in `args` (the one-click links always add the form without a version):
+The `npx` commands and settings above name no version, so `npx` checks npm at each start and runs the latest release, unless a copy is installed globally, or in the current folder or a folder above it. To stay on one release, write its version after the package name, wherever `nz-legislation-mcp` follows `-y` in a command or in `args` (the one-click links always add the form without a version):
 
 ```sh
 npx -y nz-legislation-mcp@<version>
