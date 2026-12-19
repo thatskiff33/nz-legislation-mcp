@@ -44,8 +44,8 @@ const KEY_SET_COOLDOWN_MS = 30_000;
  * request that needs the key set would cause a fetch while the address is failing. With it there
  * is at most one every 5 seconds. The cost: a valid token that needs the key set is refused for up
  * to this long after the address recovers, that is any token when no key set under 10 minutes old
- * is cached, or one signed with a key the cached set lacks (owner decision, 19 December 2026,
- * issue #130), so it is kept short.
+ * is cached, or one signed with a key the cached set lacks (owner decisions of 19 and 20 December
+ * 2026, issue #130), so it is kept short.
  */
 const KEY_SET_BACKOFF_MS = 5_000;
 /** Longest accepted token age (from iat); access tokens are short-lived. */
