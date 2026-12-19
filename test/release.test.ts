@@ -8,14 +8,19 @@ import { runLines } from "./workflow.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const workflow = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");
+const containerWorkflow = readFileSync(join(ROOT, ".github/workflows/container.yml"), "utf8");
 
-/** Top-level jobs of release.yml, by name, without comment lines (comments are not commands). */
-function jobs(): Map<string, string> {
-  const body = workflow
-    .slice(workflow.indexOf("\njobs:\n"))
+/** A workflow without its comment lines (comments are not commands). */
+function commands(text: string): string {
+  return text
     .split("\n")
     .filter((line) => !/^\s*#/u.test(line))
     .join("\n");
+}
+
+/** Top-level jobs of a workflow, by name, without comment lines. */
+function jobs(text: string): Map<string, string> {
+  const body = commands(text.slice(text.indexOf("\njobs:\n")));
   const result = new Map<string, string>();
   const starts = [...body.matchAll(/^ {2}([a-z][a-z0-9-]*):\n/gmu)];
   starts.forEach((match, i) => {
@@ -25,6 +30,31 @@ function jobs(): Map<string, string> {
   return result;
 }
 
+/** The steps of a job, in order: each is the text after its "- ", without trailing blank lines. */
+function steps(job: string): string[] {
+  return job
+    .split(/\n {6}- /u)
+    .slice(1)
+    .map((step) => step.trimEnd());
+}
+
+/** The jobs a job names in its own `needs` (one name, or a one-line list). */
+function needs(job: string): string[] {
+  const value = /^ {4}needs: (.+)$/mu.exec(job)?.[1] ?? "";
+  return value
+    .replace(/^\[|\]$/gu, "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
+}
+
+/** The single value of a `KEY: value` line that must appear exactly once in a workflow. */
+function pin(text: string, key: string): string {
+  const found = [...commands(text).matchAll(new RegExp(`^\\s+${key}: (.+)$`, "gmu"))];
+  if (found.length !== 1) throw new Error(`expected one ${key}, found ${String(found.length)}`);
+  return String(found[0]?.[1]);
+}
+
 /** Artifact names a job uploads (upload-artifact) or downloads (download-artifact). */
 function artifacts(job: string, action: "upload" | "download"): string[] {
   const steps = job.split(/\n {6}- /u).filter((s) => s.includes(`actions/${action}-artifact@`));
@@ -32,11 +62,24 @@ function artifacts(job: string, action: "upload" | "download"): string[] {
 }
 
 describe("release workflow", () => {
-  const all = jobs();
+  const all = jobs(workflow);
   const job = (name: string): string => {
     const text = all.get(name);
     if (text === undefined) throw new Error(`release.yml has no job "${name}"`);
     return text;
+  };
+  /** Every job a job waits for, directly or through another job. */
+  const ancestors = (name: string): Set<string> => {
+    const seen = new Set<string>();
+    const visit = (current: string): void => {
+      for (const parent of needs(job(current))) {
+        if (seen.has(parent)) continue;
+        seen.add(parent);
+        visit(parent);
+      }
+    };
+    visit(name);
+    return seen;
   };
 
   it("has the expected jobs", () => {
@@ -45,6 +88,7 @@ describe("release workflow", () => {
       "sync-release-pr",
       "pack",
       "bundle-build",
+      "container-scan",
       "npm",
       "bundle",
       "container",
@@ -88,11 +132,6 @@ describe("release workflow", () => {
   });
 
   it("runs no third-party bundle tool anywhere in a release (issue #37)", () => {
-    const commands = (text: string): string =>
-      text
-        .split("\n")
-        .filter((line) => !/^\s*#/u.test(line))
-        .join("\n");
     expect(commands(workflow)).not.toMatch(/npx|bunx|pnpm dlx|npm exec|yarn dlx|mcpb@|check-mcpb/u);
     const build = commands(readFileSync(join(ROOT, "scripts/build-mcpb.sh"), "utf8"));
     expect(build).not.toMatch(/npx|mcpb@|pnpm dlx|npm exec/u);
@@ -125,8 +164,108 @@ describe("release workflow", () => {
   });
 
   it("stops npm and the container if the bundle build fails", () => {
-    expect(job("npm")).toContain("needs: [release-please, pack, bundle-build]");
-    expect(job("container")).toContain("needs: [release-please, pack, bundle-build]");
+    expect(needs(job("npm"))).toEqual(["release-please", "pack", "bundle-build", "container-scan"]);
+    expect(needs(job("container"))).toEqual([
+      "release-please",
+      "pack",
+      "bundle-build",
+      "container-scan",
+    ]);
+  });
+
+  it("builds and scans both container architectures in a job that cannot publish (#136)", () => {
+    const scan = job("container-scan");
+    // It runs on a release only, from the release tag, and before the "release" environment's
+    // gates: it has no environment, so nothing has to be approved or waited out first.
+    expect(needs(scan)).toEqual(["release-please"]);
+    expect(scan).toContain("    if: needs.release-please.outputs.created == 'true'\n");
+    expect(scan).not.toContain("environment:");
+    expect(scan).toContain("          ref: ${{ needs.release-please.outputs.tag }}\n");
+    expect(scan).toContain("          persist-credentials: false\n");
+    // Its only permission is reading the repository. No other permission line follows.
+    expect(scan).toMatch(/\n {4}permissions:\n {6}contents: read\n(?! {6})/u);
+    expect(scan).not.toMatch(/: write\b|id-token|packages|security-events/u);
+    // Nothing that could publish, hold a credential, or let a failed scan pass.
+    expect(scan).not.toMatch(
+      /docker\/login-action|secrets\.|github\.token|push: true|push=true|upload-artifact/u,
+    );
+    expect(scan).not.toMatch(/continue-on-error|always\(\)|cancelled\(\)|failure\(\)/u);
+    expect(scan).toContain("          load: true\n");
+    // Both architectures, each on its own native runner, as the publishing job builds them.
+    const matrix = (text: string): string =>
+      /\n {6}matrix:\n {8}include:\n((?: {10}.*\n)+)/u.exec(text)?.[1] ?? "";
+    expect(matrix(scan)).toContain("arch: amd64");
+    expect(matrix(scan)).toContain("arch: arm64");
+    expect(matrix(scan)).toBe(matrix(jobs(containerWorkflow).get("build") ?? ""));
+    expect(scan).toContain("    runs-on: ${{ matrix.runner }}\n");
+  });
+
+  it("scans before publishing exactly as the publishing job scans (#136)", () => {
+    // The publishing job (container.yml, build) scans the image it is about to push. The
+    // pre-publish job must run that job's steps up to and including the scan, and nothing else:
+    // the same actions at the same commits, the same Trivy install with its checksum check, and
+    // the same scan settings. Only the tag reference differs (a job output here, an input there).
+    const publishing = steps(jobs(containerWorkflow).get("build") ?? "");
+    const scanAt = publishing.findIndex((step) => step.includes("aquasecurity/trivy-action@"));
+    expect(scanAt).toBeGreaterThan(0);
+    const expected = publishing
+      .slice(0, scanAt + 1)
+      .map((step) =>
+        step.replace("ref: ${{ inputs.tag }}", "ref: ${{ needs.release-please.outputs.tag }}"),
+      );
+    const prePublish = steps(job("container-scan"));
+    expect(prePublish).toEqual(expected);
+    // The scan is the last step, and it fails the job on a fixable high or critical finding.
+    const scan = prePublish.at(-1) ?? "";
+    expect(scan).toContain("skip-setup-trivy: true");
+    expect(scan).toContain("severity: HIGH,CRITICAL");
+    expect(scan).toContain("ignore-unfixed: true");
+    expect(scan).toContain('exit-code: "1"');
+    // Trivy is installed from the pinned release with its checksum checked, and the scanner
+    // runs before the publishing job logs in to the registry.
+    const install = prePublish.find((step) => step.includes("Install Trivy")) ?? "";
+    expect(install).toContain("sha256sum --check --strict");
+    expect(install).toContain("v${TRIVY_VERSION}/$tarball");
+    expect(publishing.findIndex((step) => step.includes("docker/login-action@"))).toBeGreaterThan(
+      scanAt,
+    );
+    // The values those steps read from the environment are the same in both workflows.
+    for (const key of ["TRIVY_VERSION", "BUILDKIT_IMAGE"]) {
+      expect(pin(workflow, key), key).toBe(pin(containerWorkflow, key));
+    }
+    expect(pin(workflow, "TRIVY_VERSION")).toMatch(/^"\d+\.\d+\.\d+"$/u);
+    expect(pin(workflow, "BUILDKIT_IMAGE")).toMatch(/@sha256:[0-9a-f]{64}$/u);
+  });
+
+  it("lets no publishing job start unless both architectures were scanned (#136)", () => {
+    // A publishing job is one that uses the "release" environment, holds a write permission, or
+    // calls another workflow. A new one must be added here, and must wait for the scan.
+    const publishing = [...all.keys()].filter((name) =>
+      /^ {4}environment: release$|^ {6}[a-z-]+: write$|^ {4}uses: /mu.test(job(name)),
+    );
+    expect(publishing).toEqual(["npm", "bundle", "container", "publish-release"]);
+    // The three that publish each name the scan themselves, so none relies on another's needs.
+    for (const name of ["npm", "bundle", "container"]) {
+      expect(needs(job(name)), name).toContain("container-scan");
+    }
+    for (const name of publishing) expect([...ancestors(name)], name).toContain("container-scan");
+    // A job runs only if every job it needs succeeded, unless its own condition says otherwise:
+    // so no publishing job has a condition, and nothing in the workflow overrides a failure.
+    const conditional = [...all.keys()].filter((name) => /^ {4}if: /mu.test(job(name)));
+    expect(conditional).toEqual(["release-please", "sync-release-pr", "pack", "container-scan"]);
+    expect(commands(workflow)).not.toMatch(
+      /always\(\)|cancelled\(\)|failure\(\)|continue-on-error/u,
+    );
+    // The same holds inside the called workflow for the jobs that publish.
+    const called = jobs(containerWorkflow);
+    for (const name of ["build", "merge"]) {
+      expect(called.get(name) ?? "", name).not.toMatch(
+        /always\(\)|cancelled\(\)|failure\(\)|continue-on-error/u,
+      );
+    }
+    expect(called.get("build")).toContain("    if: github.event_name != 'pull_request'\n");
+    expect(called.get("merge")).not.toMatch(/^ {4}if: /mu);
+    expect(needs(called.get("merge") ?? "")).toEqual(["build"]);
   });
 
   it("publishes the tarball by local path, and CI dry-runs the same command (#77)", () => {
