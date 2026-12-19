@@ -8,13 +8,13 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { format, resolveConfig } from "prettier";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SHORT_DESCRIPTION, generatedFiles } from "../scripts/distribution.js";
 import { createHttpApp } from "../src/http/app.js";
 import { loadHttpConfig } from "../src/http/config.js";
 import { silentLogger } from "../src/logger.js";
 import { createServer } from "../src/server.js";
-import { VERSION } from "../src/version.js";
+import * as version from "../src/version.js";
 import { deps } from "./tools/harness.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -44,6 +44,9 @@ describe("MCP lists", () => {
     // Newest first: a client closes before the app it talks to.
     for (const close of closers.reverse()) await close();
     closers = [];
+    // Undo the stand-in version of one test below, so that no later import sees it.
+    vi.doUnmock("../src/version.js");
+    vi.resetModules();
   });
 
   /** The result of every list request, under the protocol version the client negotiated. */
@@ -58,21 +61,31 @@ describe("MCP lists", () => {
   }
 
   /**
-   * The whole server in process, as in test/server.test.ts, asked by a client with its default
-   * settings. The harness builds the dependencies itself and reads no environment variable, so
-   * a developer's own LEGISLATION_NZ_* settings cannot change the result.
+   * A client with its default settings, connected to the whole server in process as in
+   * test/server.test.ts. The harness builds the dependencies itself and reads no environment
+   * variable, so a developer's own LEGISLATION_NZ_* settings cannot change what is listed.
+   * `create` is createServer, or the copy of it that a test loaded.
    */
-  async function listedByDefault() {
-    const server = createServer(deps([]).deps);
+  async function connectedByDefault(create = createServer) {
+    const server = create(deps([]).deps);
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await server.connect(serverSide);
     const client = new Client({ name: "test-client", version: "0.0.0" });
     closers.push(() => client.close());
     await client.connect(clientSide);
-    return lists(client);
+    return client;
   }
 
-  /** The HTTP app in process (its fetch is the app itself), asked by a client pinned to `revision`. */
+  const listedByDefault = async () => lists(await connectedByDefault());
+
+  /** Kept exactly as JSON.stringify writes it (see .prettierignore): one value per line. */
+  const serialised = (listed: unknown): string => `${JSON.stringify(listed, null, 2)}\n`;
+
+  /**
+   * The HTTP app in process (its fetch is the app itself), asked by a client pinned to `revision`.
+   * Over HTTP because a server on the in-memory transport does not offer 2026-07-28: a client
+   * pinned to it there fails to connect.
+   */
   async function listedOverHttp(revision: string) {
     const app = createHttpApp({
       config: loadHttpConfig({}),
@@ -98,22 +111,35 @@ describe("MCP lists", () => {
   }
 
   it(`${MCP_LISTS} is up to date`, async () => {
-    // Kept exactly as JSON.stringify writes it (see .prettierignore): one value per line.
-    const content = `${JSON.stringify(await listedByDefault(), null, 2)}\n`;
-    await expect(content).toMatchFileSnapshot(join(ROOT, MCP_LISTS));
+    await expect(serialised(await listedByDefault())).toMatchFileSnapshot(join(ROOT, MCP_LISTS));
   });
 
-  it("holds no package version, so a release leaves the snapshot as it is", async () => {
-    // release-please does not bump this file: a version in it would fail the release pull request.
-    expect(JSON.stringify(await listedByDefault())).not.toContain(VERSION);
+  it("lists the same whatever the package version, so a release leaves the snapshot as it is", async () => {
+    // release-please does not bump this file: lists that changed with the version would fail the
+    // release pull request. So load the server again with another version and compare.
+    const standIn = "999.888.777";
+    // Every export that carries the version (VERSION, and USER_AGENT built from it) gets it.
+    const facts = Object.fromEntries(
+      Object.entries(version).map(([name, value]) => [
+        name,
+        typeof value === "string" ? value.replaceAll(version.VERSION, standIn) : value,
+      ]),
+    );
+    vi.resetModules();
+    vi.doMock("../src/version.js", () => facts);
+    const reloaded = await import("../src/server.js");
+    const client = await connectedByDefault(reloaded.createServer);
+    // The stand-in is in effect: this server reports it as its own version.
+    expect(client.getServerVersion()?.version).toBe(standIn);
+    expect(serialised(await lists(client))).toBe(serialised(await listedByDefault()));
   });
 
   it("lists the same tools, resources and prompts on the 2026-07-28 protocol revision", async () => {
     const listed = await listedByDefault();
     const modern = await listedOverHttp("2026-07-28");
     expect(modern.protocolVersion).toBe("2026-07-28");
-    // That revision wraps each list in result metadata (the server's name and version, and cache
-    // hints) and orders some keys differently, so the lists are compared, not the whole results.
+    // That revision puts result metadata beside each list (the server's name and version, and
+    // cache hints) and orders some keys differently, so the lists are compared, not the results.
     expect(modern["tools/list"].tools).toEqual(listed["tools/list"].tools);
     expect(modern["resources/list"].resources).toEqual(listed["resources/list"].resources);
     expect(modern["resources/templates/list"].resourceTemplates).toEqual(
