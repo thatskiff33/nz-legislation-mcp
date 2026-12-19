@@ -169,5 +169,15 @@ ${sections.join("\n\n")}
 ## Other clients
 
 Any MCP client that can start a local (stdio) server can use it: the command is \`${CLIENT_LAUNCH.command}\` with arguments \`${CLIENT_LAUNCH.args.join(" ")}\`. Check your client's documentation for where to add it.
+
+## Pinning a version
+
+The \`npx\` commands and settings above name no version, so they follow the latest release on npm. To stay on one release, write its version after the package name, wherever \`nz-legislation-mcp\` follows \`-y\` in a command or in \`args\` (the one-click links always add the form without a version):
+
+${block("sh", "npx -y nz-legislation-mcp@<version>")}
+
+Released versions are listed on the [GitHub releases](${REPOSITORY_URL}/releases) page, and \`npm view nz-legislation-mcp versions\` prints them. The trade-off: a pinned client does not receive fixes, security fixes included, until you change the number yourself.
+
+Two ways of installing are already pinned. The Claude Code plugin runs the one release it names, and moves on when the plugin is updated. The Claude Desktop bundle holds its own copy of the server and its dependencies, and fetches nothing from npm.
 `;
 }
