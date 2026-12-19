@@ -1,1 +1,15 @@
-* @thatskiff33
+# The `main` ruleset requires an approving review from the owner on a pull request that changes
+# any path below: the agents' rule files, the workflows and other repository configuration, and
+# the plugin files that users' machines run (owner decision, 19 December 2026, issue #135). Every
+# other pull request is reviewed and merged by agents under AGENTS.md rule 6.
+#
+# A leading slash anchors a pattern at the repository root, and a trailing slash covers a
+# directory and everything under it. The last matching pattern wins, so a pattern added below
+# these can take a path away from the owner. test/codeowners.test.ts checks that it has not.
+/AGENTS.md @thatskiff33
+/CLAUDE.md @thatskiff33
+/CONTRIBUTING.md @thatskiff33
+/PUBLISHING.md @thatskiff33
+/.github/ @thatskiff33
+/plugins/ @thatskiff33
+/.claude-plugin/ @thatskiff33

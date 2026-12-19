@@ -1,9 +1,11 @@
 # Publishing a release
 
 Releases are prepared automatically. Merging the release pull request starts a release but
-publishes nothing: each publishing job waits on the `release` environment until the owner has
-approved it and a 30-minute timer has run (owner decision, 19 December 2026). A waiting run can
-be cancelled, or its approval rejected, from the Actions page before anything leaves GitHub.
+publishes no package, bundle or image: each publishing job waits on the `release` environment
+until the owner has approved it and a 30-minute timer has run (owner decision, 19 December 2026).
+A waiting run can be cancelled, or its approval rejected, from the Actions page before anything
+leaves GitHub. The merge does make the Git tag public and moves the Claude Code plugin's pin on
+`main` to the new version, which is not on npm until the approved `npm` job has run.
 
 ## How a release works
 
@@ -23,11 +25,11 @@ be cancelled, or its approval rejected, from the Actions page before anything le
      the Claude Desktop bundle from it with the standard `zip` command: no third-party tool runs
      in a release. It cannot change what npm publishes: tampering with the tarball artifact fails
      the checksum check and stops the release.
-   - Five publishing jobs use the `release` environment: `npm` and `bundle` in `release.yml`,
+   - The publishing jobs use the `release` environment: `npm` and `bundle` in `release.yml`,
      and in `container.yml` the two `build` jobs (one for each architecture) and `merge`. Each
      waits there for the owner's approval and the 30-minute timer, and publishes nothing until
      both have passed (see "Approving the release run"). `merge` starts only when both builds
-     have finished, so it reaches the gate after the other four. Cancelling the workflow run, or
+     have finished, so it reaches the gate after the others. Cancelling the workflow run, or
      rejecting the approval, while a job waits stops that job before it publishes. The npm and
      bundle jobs install nothing, run no project tooling, and verify every file against the
      job-output checksums before using it:
@@ -56,19 +58,27 @@ administrators cannot bypass the environment's rules (settings read on 19 Decemb
 
 Before approving, check:
 
-- The tag points at the merge commit of the release pull request.
+- The run is the `Release` workflow on `main` for the release pull request's merge commit, and
+  the waiting jobs are the publishing jobs named in step 3.
+- The tag points at that merge commit.
 - That pull request records an independent review that signed off, and the merge decision
   (AGENTS.md, rule 6).
 - CI is green on that commit.
+- You know of every change under `.github/`, `scripts/` and the `Dockerfile` since the last tag
+  (`git diff <last tag> <new tag> -- .github scripts Dockerfile`).
 
 A job that is not approved does not start, so it publishes nothing. GitHub's documentation says
 a workflow may wait up to 30 days on environment approvals, and that rejecting a job fails the
 workflow (both read 19 December 2026). The tag and the draft release exist by then, so follow
-"If a release fails part-way".
+"If a release fails part-way". GitHub's documentation also says the timer delays a job "for a
+specific amount of time after the job is initially triggered", so an approval given more than 30
+minutes after the job was triggered may start it at once (read 19 December 2026; not yet
+observed).
 
 Not yet observed (19 December 2026): no release has run since the required reviewer was added, so
-the order in which GitHub applies the approval and the timer, and whether `merge` asks for a
-second approval, are still to be confirmed on the next release.
+the order in which GitHub applies the approval and the timer, whether `merge` asks for a second
+approval, and whether re-running a failed publishing job asks for approval again are still to be
+confirmed on the next release.
 
 ## Known limits
 
@@ -91,6 +101,18 @@ failed build or bundle stops everything before anything is published.
 rebuild the changelog from the whole history. (This, and the skipped version number below, come
 from reading release-please 17.6.0's code, and were confirmed on 1.0.1: the v1.0.0 tag was
 kept, the next release was 1.0.1, and its changelog listed only the changes since v1.0.0 (#77).)
+
+The steps below that publish by hand (attaching files to a release, publishing the draft,
+deleting package versions) are the owner's, or an agent's only on the owner's instruction in the
+working session for that release (AGENTS.md, rule 6).
+
+Immutable releases are on for this repository (turned on on 19 December 2026, #135). GitHub's
+documentation (read 20 December 2026) says a published immutable release's assets and tag cannot
+be changed, its title and notes can still be edited, and if it is deleted its tag name cannot be
+used again. It recommends attaching all assets to the draft before publishing, as the steps below
+do. So check the draft's assets before publishing it: after that, a wrong asset needs a new
+version. v1.0.1 and v1.0.2 were published before the setting and are not immutable (read 20
+December 2026).
 
 The publishing jobs do not all start together (the container `merge` job waits for both builds,
 then on the `release` environment in its turn), so a cancelled run may have published some jobs
@@ -118,12 +140,13 @@ cancelled.
 
 ## One-time setup (before the first release)
 
-Do these in order. Each one is an outward-facing change, made by a maintainer or with the
-owner's approval.
+Do these in order. Each one is an outward-facing change: the owner makes it, or, for a
+repository setting, an agent session makes it on the owner's instruction in that session
+(AGENTS.md, rule 6).
 
 Status on 7 November 2026: all seven steps are done (#53, #11), and 1.0.1 is the first published
 release. The step 4 Publishing access setting is as reported by the owner. Step 2's required
-reviewer was added on 19 December 2026 (#131).
+reviewer and step 8 follow owner decisions of 19 December 2026 (#131, #135).
 
 1. Release App: release-please and the plugin-pin job write with a dedicated GitHub App, not
    the workflow's own token. Only the App may then create release tags (step 5), and the release
@@ -147,10 +170,15 @@ reviewer was added on 19 December 2026 (#131).
    tags, with the owner's account as the required reviewer (self-review prevention off) and a
    30-minute wait timer (owner decision, 19 December 2026; from 7 November 2026 until then it
    had the timer and no required reviewer, by the owner's decision of that date).
-   "Allow administrators to bypass configured protection rules" is off (set by the agent on 7
-   November 2026 under the owner's approval for the release settings, so the rules bind
-   everyone). An agent may merge the release pull request once its CI is green and an
-   independent review has signed off, but never approves the release run (AGENTS.md).
+   "Allow administrators to bypass configured protection rules" is off, so the rules bind
+   everyone. Agent sessions made both settings: the bypass setting on 7 November 2026, under the
+   owner's approval for the release settings (this guide's record of that date), and the required
+   reviewer on 19 December 2026, using the owner's login on the owner's instruction in that
+   session and limited to settings (#135). The agent account itself cannot change either (it has
+   write access, not admin; read 19 December 2026). An agent may merge the release pull request
+   once its CI is green, an independent review has signed off and the owner has approved it (see
+   "Checks before merging the release pull request"), but never approves the release run
+   (AGENTS.md).
 3. npm: sign in to the account that will own `nz-legislation-mcp` and turn on two-factor
    authentication for authorisation and writes.
 4. npm trusted publisher. npm only accepts one for a package that already exists ("The package
@@ -199,6 +227,19 @@ reviewer was added on 19 December 2026 (#131).
 7. GitHub Container Registry: after the first image is pushed, set the package's visibility to
    public and link it to this repository. After the 1.0.1 release (7 November 2026 NZ time; 6 November UTC)
    the package was already public and linked to this repository; no change was needed.
+8. Other repository settings (owner decisions of 19 December 2026, #135):
+   - Immutable releases: on since 19 December 2026. A release published from then on cannot
+     have its assets or tag changed (see "If a release fails part-way").
+   - Code owner review: the `main` ruleset requires a review from code owners, turned on when
+     the pull request for #131 merged; that pull request narrowed `.github/CODEOWNERS` from every
+     file to the owner for AGENTS.md, CLAUDE.md, CONTRIBUTING.md, PUBLISHING.md, `.github/`,
+     `plugins/` and `.claude-plugin/`. A pull request that changes any of them, the release pull
+     request included (it changes `plugins/`), cannot merge without the owner's approving
+     review. The required number of approving reviews stays 0, so other pull requests need
+     none, and an approval is dismissed when a new commit is pushed. GitHub's documentation
+     (read 20 December 2026) does not say how code owner review behaves when that number is 0:
+     confirm it on the first such pull request.
+   - Dependabot security updates, secret scanning and push protection: on since 19 December 2026.
 
 ## MCP Registry (manual, after npm)
 
@@ -214,6 +255,11 @@ The registry checks that the npm package belongs to this server through the `mcp
 
 ## Checks before merging the release pull request
 
+- The owner has approved the release pull request on GitHub. It changes `plugins/`, so the
+  `main` ruleset requires that approval (step 8 above).
+- The owner is ready to approve the run. From the merge until npm has the new version, the
+  plugin on `main` pins a version that npm does not have, so do not merge and leave the run
+  waiting.
 - The release pull request's changelog reads correctly.
 - CI is green on the release commit, including the "pin the Claude Code plugin" commit. Both
   are pushed by the release App, so CI starts on its own and `main`'s required checks apply.
