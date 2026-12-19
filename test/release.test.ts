@@ -284,6 +284,9 @@ describe("release workflow", () => {
       "TRIVY_SHA256",
       "TRIVY_VERSION",
     ]);
+    // A step could still set a variable for the steps after it by writing to $GITHUB_ENV, with a
+    // name built at run time that the check above cannot see. Neither workflow needs to.
+    expect(workflow + containerWorkflow).not.toMatch(/GITHUB_ENV/u);
     // Variables can only be set where these tests look: release.yml has no workflow-level env,
     // container.yml's holds the image name and the two pins, and of all the jobs only
     // container-scan has a job-level env (pinned above).

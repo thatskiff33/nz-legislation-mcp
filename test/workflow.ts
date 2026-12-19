@@ -41,6 +41,12 @@ const indentOf = (line: string): number => line.length - line.trimStart().length
  */
 function keysAt(lines: readonly string[], indent: number): Map<string, string> {
   const found = new Map<string, string>();
+  // The first line at or below this level must be at it: a block indented deeper (valid YAML)
+  // would otherwise read as having no keys.
+  const first = lines.find((line) => line.trim() !== "" && indentOf(line) >= indent);
+  if (first !== undefined && indentOf(first) !== indent) {
+    throw new Error(`expected a key at indent ${String(indent)}: "${first}"`);
+  }
   for (const line of lines) {
     if (line.trim() === "" || indentOf(line) !== indent) continue;
     const key = /^ *([A-Za-z_][A-Za-z0-9_-]*):(?: (.*))?$/u.exec(line);
@@ -117,9 +123,10 @@ export function steps(job: string): string[] {
   const at = job.indexOf("\n    steps:\n");
   if (at < 0) return [];
   const body = nested(job, "steps", 4);
-  // Every line directly under `steps:` must start a step.
+  // Every line is a step's first line ("- " then the key, at indent 6), a step's key (indent 8)
+  // or nested deeper; a list indented further, or extra spaces after "-", is refused.
   for (const line of body) {
-    if (indentOf(line) < 8 && !line.startsWith("      - ")) {
+    if (indentOf(line) < 10 && !/^ {6}- \S/u.test(line) && !/^ {8}[^\s-]/u.test(line)) {
       throw new Error(`not a step: "${line}"`);
     }
   }

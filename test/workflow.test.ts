@@ -49,4 +49,17 @@ describe("workflow helpers", () => {
     expect(() => steps("  x:\n    steps:\n      run: echo hi\n")).toThrow("not a step");
     expect(() => needs("  x:\n    needs:\n      - a\n")).toThrow("one line");
   });
+
+  it("refuses valid YAML indented in a way it would otherwise misread", () => {
+    // A step list indented further, or extra spaces after "-", would hide a step's keys.
+    expect(() => steps("  x:\n    steps:\n      -   if: false\n          run: a\n")).toThrow(
+      "not a step",
+    );
+    expect(() => steps("  x:\n    steps:\n        - if: false\n          run: a\n")).toThrow(
+      "not a step",
+    );
+    // A job body indented further would hide the job's keys.
+    expect(() => jobKeys("  x:\n      permissions: write-all\n")).toThrow("expected a key");
+    expect(() => stepKeys("  if: false\n          run: a")).toThrow("expected a key");
+  });
 });
