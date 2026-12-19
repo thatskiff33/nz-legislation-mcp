@@ -20,7 +20,7 @@ See [docs/development.md](docs/development.md) for prerequisites and commands.
 - Single source of truth: API enums, identifiers and shapes live once in `src/domain/` and everything else derives from them.
 - Parse, don't validate: every external input (API responses, XML, tool arguments, config) is schema-parsed at the boundary.
 - Secure by default: read-only tools, localhost binding, outbound host allowlist, no secrets in logs or output.
-- Small dependency footprint: justify every new runtime dependency in the PR.
+- Small dependency footprint: justify every new runtime dependency in the PR. Runtime dependencies are pinned to exact versions in `package.json` (see [docs/development.md](docs/development.md)).
 
 ## Code of conduct
 

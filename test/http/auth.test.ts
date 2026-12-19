@@ -3,6 +3,7 @@ import { OAuthError } from "@modelcontextprotocol/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createJwtVerifier, discoverAuthorizationServer, remoteKeys } from "../../src/http/auth.js";
 import { fakeFetch } from "../api/fake-fetch.js";
+import { NOT_VALID } from "./challenge.js";
 import { keyServer, publish, type KeyServer } from "./key-server.js";
 import { ISSUER, RESOURCE, SUBJECT, resign, testKeys } from "./keys.js";
 
@@ -138,9 +139,10 @@ describe("createJwtVerifier", () => {
 
   it.each(["exp", "sub", "iat"])("requires the %s claim", async (claim) => {
     // The token is signed properly and lacks only this claim. The required-claims check is what
-    // refuses it for exp (the verifier would otherwise accept it) and for sub (the code would
-    // otherwise be missing_sub). For iat, jose's maximum-age check asks for the claim too, with
-    // the same error, so this cannot tell those two checks apart.
+    // gives this answer for exp (the verifier's own expiry check would otherwise refuse it as
+    // expired, with code ERR_JWT_EXPIRED) and for sub (the code would otherwise be missing_sub).
+    // For iat, jose's maximum-age check asks for the claim too, with the same error, so this
+    // cannot tell those two checks apart.
     const reasons: { error: string; code: string }[] = [];
     const k = await testKeys();
     const verify = createJwtVerifier({
@@ -175,9 +177,11 @@ describe("createJwtVerifier", () => {
 });
 
 describe("createJwtVerifier clock tolerance", () => {
-  // The clock is stopped, so the offsets (in seconds) are exact. The tolerance is 30 seconds.
+  // The clock is stopped, so the offsets are exact. The tolerance is 30 seconds on nbf, on an iat
+  // in the future and on the maximum age, and none on exp.
   const NOW = Date.parse("2026-12-19T00:00:00Z") / 1000;
   const DAY = 86_400;
+  const EXPIRED = { error: "JWTExpired", code: "ERR_JWT_EXPIRED" };
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW * 1000 });
   });
@@ -185,22 +189,69 @@ describe("createJwtVerifier clock tolerance", () => {
     vi.useRealTimers();
   });
 
-  it.each([1, 10, 29])(
-    "accepts a token that expired %i seconds ago (the HTTP app then refuses it)",
+  /** A verifier that also collects the reasons it gives for refusals. */
+  async function logged() {
+    const k = await testKeys();
+    const reasons: { error: string; code: string }[] = [];
+    const verify = createJwtVerifier({
+      issuer: ISSUER,
+      audience: RESOURCE,
+      resource,
+      keys: k.keys,
+      onReject: (r) => reasons.push(r),
+    });
+    return { ...k, verify, reasons };
+  }
+
+  it("accepts a token 1 second before its expiry", async () => {
+    const v = await logged();
+    const info = await v.verify.verifyAccessToken(await v.mint({}, { expiresIn: NOW + 1 }));
+    expect(info.expiresAt).toBe(NOW + 1);
+    expect(v.reasons).toEqual([]);
+  });
+
+  it.each([0, 1, 10, 29, 30, 31, 120])(
+    "refuses a token %i seconds past its expiry, and reports it as expired",
     async (seconds) => {
-      // What the app does with such a token is in app.test.ts ("HTTP app clock tolerance").
-      const v = await verifier();
-      const info = await v.verify.verifyAccessToken(await v.mint({}, { expiresIn: NOW - seconds }));
-      expect(info.expiresAt).toBe(NOW - seconds);
+      const v = await logged();
+      const token = await v.mint({}, { expiresIn: NOW - seconds });
+      expect(await rejection(v.verify.verifyAccessToken(token))).toBe(
+        "The access token has expired.",
+      );
+      expect(v.reasons).toEqual([EXPIRED]);
     },
   );
 
-  it.each([31, 120])("rejects a token that expired %i seconds ago", async (seconds) => {
-    const v = await verifier();
-    const token = await v.mint({}, { expiresIn: NOW - seconds });
-    expect(await rejection(v.verify.verifyAccessToken(token))).toBe(
-      "The access token has expired.",
-    );
+  it("refuses a token from the first millisecond of the second its exp names", async () => {
+    const v = await logged();
+    const token = await v.mint({}, { expiresIn: NOW + 1 });
+    // One millisecond before, the current time is still before exp.
+    vi.setSystemTime(NOW * 1000 + 999);
+    expect((await v.verify.verifyAccessToken(token)).expiresAt).toBe(NOW + 1);
+    expect(v.reasons).toEqual([]);
+    for (const ms of [1000, 1001]) {
+      vi.setSystemTime(NOW * 1000 + ms);
+      expect(await rejection(v.verify.verifyAccessToken(token))).toBe(
+        "The access token has expired.",
+      );
+    }
+    expect(v.reasons).toEqual([EXPIRED, EXPIRED]);
+  });
+
+  it("refuses a token whose exp has a fraction from that instant, not a second later", async () => {
+    // RFC 7519 lets exp carry a fraction of a second. jose rounds the clock down to whole
+    // seconds, which would let this token live until the end of the second.
+    const v = await logged();
+    const token = await v.mint({}, { expiresIn: NOW + 0.5 });
+    vi.setSystemTime(NOW * 1000 + 499);
+    expect((await v.verify.verifyAccessToken(token)).expiresAt).toBe(NOW + 0.5);
+    for (const ms of [500, 501, 999]) {
+      vi.setSystemTime(NOW * 1000 + ms);
+      expect(await rejection(v.verify.verifyAccessToken(token))).toBe(
+        "The access token has expired.",
+      );
+    }
+    expect(v.reasons).toEqual([EXPIRED, EXPIRED, EXPIRED]);
   });
 
   it.each(["nbf", "iat"])("allows %s up to 30 seconds in the future", async (claim) => {
@@ -217,6 +268,13 @@ describe("createJwtVerifier clock tolerance", () => {
     expect(
       await rejection(v.verify.verifyAccessToken(await v.mint({ iat: NOW - DAY - 31 }))),
     ).toContain("expired");
+  });
+
+  it("allows exactly 30 seconds on nbf, a future iat and the maximum age", async () => {
+    const v = await verifier();
+    for (const claims of [{ nbf: NOW + 30 }, { iat: NOW + 30 }, { iat: NOW - DAY - 30 }]) {
+      expect(await v.verify.verifyAccessToken(await v.mint(claims))).toBeTruthy();
+    }
   });
 });
 
@@ -325,6 +383,294 @@ describe("remoteKeys", () => {
     expect(reasons).toEqual([noKey, noKey]);
     // jose waits 30 seconds (the cooldown) before it looks for a new key again.
     expect(server.hits()).toBe(1);
+  });
+
+  it("makes no request for a token that is malformed or has an algorithm that is not allowed", async () => {
+    // Only a well-formed token with an allowed algorithm gets as far as needing a key.
+    const k = await testKeys();
+    const server = await serve(publish(k.jwks));
+    const { verify, reasons } = remote(server.url);
+    const header = { kid: "k1" };
+    for (const token of [
+      "not.a.jwt",
+      await resign(await k.mint(), { alg: "none", ...header }, () => new Uint8Array()),
+      await resign(await k.mint(), { alg: "HS256", ...header }, () => new Uint8Array(32)),
+    ]) {
+      expect(await rejection(verify.verifyAccessToken(token))).toBe(NOT_VALID);
+    }
+    expect(reasons.map((r) => r.code)).toEqual([
+      "ERR_JWS_INVALID",
+      "ERR_JOSE_ALG_NOT_ALLOWED",
+      "ERR_JOSE_ALG_NOT_ALLOWED",
+    ]);
+    expect(server.hits()).toBe(0);
+  });
+
+  describe("back-off after a failed fetch", () => {
+    // The clock is stopped, so the offsets (in milliseconds from T0) are exact. The back-off is
+    // 5 seconds, jose's cooldown after a fetch that worked is 30 seconds, and its cache age is 10
+    // minutes. The fetches themselves are real HTTP requests to a server on loopback.
+    const T0 = Date.parse("2026-12-19T00:00:00Z");
+    const BACKOFF = { error: "KeySetBackoff", code: "key_set_backoff" };
+    const STATUS = { error: "JOSEError", code: "ERR_JOSE_GENERIC" };
+    const NO_KEY = { error: "JWKSNoMatchingKey", code: "ERR_JWKS_NO_MATCHING_KEY" };
+    const failing = (res: ServerResponse): void => {
+      res.writeHead(500).end();
+    };
+    const at = (ms: number): void => {
+      vi.setSystemTime(T0 + ms);
+    };
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"], now: T0 });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** A key set address whose answer the test can change, and a verifier that uses it. */
+    async function setUp(start: "working" | "failing") {
+      const k = await testKeys();
+      let respond = start === "working" ? publish(k.jwks) : failing;
+      const server = await serve((res) => {
+        respond(res);
+      });
+      const { verify, reasons } = remote(server.url);
+      return {
+        k,
+        server,
+        reasons,
+        answer: (next: (res: ServerResponse) => void): void => {
+          respond = next;
+        },
+        works: (): void => {
+          respond = publish(k.jwks);
+        },
+        accepted: async (token: string): Promise<void> => {
+          expect(await verify.verifyAccessToken(token)).toMatchObject({ token });
+        },
+        refused: async (token: string): Promise<void> => {
+          expect(await rejection(verify.verifyAccessToken(token))).toBe(NOT_VALID);
+        },
+      };
+    }
+
+    /** No fetch has worked yet, so every token needs one: the address fails as `respond` does. */
+    async function expectBackoff(
+      respond: (res: ServerResponse) => void,
+      failure: { error: string; code: string },
+    ): Promise<void> {
+      const t = await setUp("failing");
+      t.answer(respond);
+      const token = await t.k.mint();
+      await t.refused(token);
+      expect(t.server.hits()).toBe(1);
+      // During the back-off nothing is sent, however many tokens arrive.
+      for (const ms of [0, 1, 4999]) {
+        at(ms);
+        await t.refused(token);
+        await t.refused(token);
+      }
+      expect(t.server.hits()).toBe(1);
+      expect(t.reasons).toEqual([failure, ...Array.from({ length: 6 }, () => BACKOFF)]);
+      // Once it has passed, the next token causes one request. The refusals in between did not
+      // extend the back-off, and this failure starts another.
+      at(5000);
+      await t.refused(token);
+      expect(t.server.hits()).toBe(2);
+      at(9999);
+      await t.refused(token);
+      expect(t.server.hits()).toBe(2);
+      expect(t.reasons.slice(7)).toEqual([failure, BACKOFF]);
+      expect(JSON.stringify(t.reasons)).not.toContain(token);
+    }
+
+    it.each<[string, (res: ServerResponse) => void, { error: string; code: string }]>([
+      ["answers with an error status", failing, STATUS],
+      [
+        "answers with a body that is not JSON",
+        (res) => res.writeHead(200, { "content-type": "text/html" }).end("<html>"),
+        STATUS,
+      ],
+      [
+        "answers with JSON that is not a key set",
+        publish({ issuer: ISSUER }),
+        { error: "JWKSInvalid", code: "ERR_JWKS_INVALID" },
+      ],
+      [
+        "drops the connection without answering",
+        (res) => res.destroy(),
+        { error: "TypeError", code: "error" },
+      ],
+    ])(
+      "makes no request for 5 seconds after the key set address %s",
+      async (_name, respond, failure) => {
+        await expectBackoff(respond, failure);
+      },
+    );
+
+    it("makes no request for 5 seconds after a fetch of the key set times out", async () => {
+      // The fetch gives up after 10 seconds. That wait is real time, so shorten it here.
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      vi.spyOn(AbortSignal, "timeout").mockImplementation(() => timeout(50));
+      await expectBackoff(() => undefined, { error: "JWKSTimeout", code: "ERR_JWKS_TIMEOUT" });
+    });
+
+    it("makes no request for 5 seconds after a failed fetch of a key set past its cache age", async () => {
+      const t = await setUp("working");
+      await t.accepted(await t.k.mint());
+      expect(t.server.hits()).toBe(1);
+      t.answer(failing);
+      // Up to 10 minutes after the fetch, the cached key set is used and nothing is sent.
+      at(600_000 - 1);
+      await t.accepted(await t.k.mint());
+      expect(t.server.hits()).toBe(1);
+      // At 10 minutes jose fetches it again, and that fails.
+      at(600_000);
+      await t.refused(await t.k.mint());
+      expect(t.server.hits()).toBe(2);
+      for (const ms of [600_000, 604_999]) {
+        at(ms);
+        await t.refused(await t.k.mint());
+      }
+      expect(t.server.hits()).toBe(2);
+      expect(t.reasons).toEqual([STATUS, BACKOFF, BACKOFF]);
+      at(605_000);
+      await t.refused(await t.k.mint());
+      expect(t.server.hits()).toBe(3);
+    });
+
+    it("makes no request for 5 seconds after a failed fetch for an unknown kid, and still accepts tokens signed with a cached key", async () => {
+      const t = await setUp("working");
+      await t.accepted(await t.k.mint());
+      t.answer(failing);
+      // Inside jose's cooldown an unknown kid causes no request at all.
+      at(29_999);
+      await t.refused(await t.k.mint({}, { kid: "k2" }));
+      expect(t.server.hits()).toBe(1);
+      expect(t.reasons).toEqual([NO_KEY]);
+      // After it, jose looks for the new key, and that fails.
+      at(30_000);
+      await t.refused(await t.k.mint({}, { kid: "k2" }));
+      expect(t.server.hits()).toBe(2);
+      for (const ms of [30_000, 34_999]) {
+        at(ms);
+        await t.refused(await t.k.mint({}, { kid: "k2" }));
+        // The key set fetched at the start is under 10 minutes old, so its key still verifies.
+        await t.accepted(await t.k.mint());
+      }
+      expect(t.server.hits()).toBe(2);
+      expect(t.reasons).toEqual([NO_KEY, STATUS, BACKOFF, BACKOFF]);
+      at(35_000);
+      await t.refused(await t.k.mint({}, { kid: "k2" }));
+      expect(t.server.hits()).toBe(3);
+    });
+
+    it("refuses valid tokens for 5 seconds after the key set address recovers, when no key set is cached (the accepted cost)", async () => {
+      // Owner decision, 19 December 2026 (issue #130).
+      const t = await setUp("failing");
+      const token = await t.k.mint();
+      await t.refused(token);
+      t.works();
+      // The address works again from here on, and is not asked.
+      for (const ms of [0, 4999]) {
+        at(ms);
+        await t.refused(token);
+      }
+      expect(t.server.hits()).toBe(1);
+      expect(t.reasons).toEqual([STATUS, BACKOFF, BACKOFF]);
+      // The first token after the back-off is accepted, with one request.
+      at(5000);
+      await t.accepted(token);
+      expect(t.server.hits()).toBe(2);
+    });
+
+    it("leaves no back-off behind once a fetch has worked", async () => {
+      const t = await setUp("failing");
+      await t.refused(await t.k.mint());
+      t.works();
+      at(5000);
+      await t.accepted(await t.k.mint());
+      t.answer(failing);
+      // Straight after the fetch that worked, an unknown kid is refused by jose's cooldown, for
+      // want of a key and not for the back-off, and a known one is accepted. Nothing is sent.
+      await t.refused(await t.k.mint({}, { kid: "k2" }));
+      await t.accepted(await t.k.mint());
+      expect(t.server.hits()).toBe(2);
+      // When the cooldown ends, jose may ask again, and does.
+      at(35_000);
+      await t.refused(await t.k.mint({}, { kid: "k2" }));
+      expect(t.server.hits()).toBe(3);
+      expect(t.reasons).toEqual([STATUS, NO_KEY, STATUS]);
+    });
+
+    it("shares one fetch between requests at the same moment, and sends none during the back-off", async () => {
+      const t = await setUp("failing");
+      const token = await t.k.mint();
+      const five = (check: (token: string) => Promise<void>) =>
+        Promise.all(Array.from({ length: 5 }, () => check(token)));
+      // Five at once: one request, and all five are refused for the reason it failed.
+      await five(t.refused);
+      expect(t.server.hits()).toBe(1);
+      expect(t.reasons).toEqual(Array.from({ length: 5 }, () => STATUS));
+      // Five at once during the back-off: no request.
+      await five(t.refused);
+      expect(t.server.hits()).toBe(1);
+      expect(t.reasons.slice(5)).toEqual(Array.from({ length: 5 }, () => BACKOFF));
+      // Five at once after it, with the address working: one request, and all five are accepted.
+      t.works();
+      at(5000);
+      await five(t.accepted);
+      expect(t.server.hits()).toBe(2);
+    });
+
+    it("counts the back-off from when the fetch failed, whatever else finished while it was in flight", async () => {
+      const t = await setUp("working");
+      await t.accepted(await t.k.mint());
+      // From here the address holds each request until the test lets it fail.
+      let fail = (): void => undefined;
+      const arrived = new Promise<void>((resolve) => {
+        t.answer((res) => {
+          fail = () => {
+            failing(res);
+          };
+          resolve();
+        });
+      });
+      at(30_000);
+      const unknown = t.refused(await t.k.mint({}, { kid: "k2" }));
+      await arrived;
+      // While that fetch is in flight, a token signed with the cached key is accepted. Six
+      // seconds then pass before the fetch fails.
+      await t.accepted(await t.k.mint());
+      at(36_000);
+      fail();
+      await unknown;
+      expect(t.server.hits()).toBe(2);
+      // The back-off runs from the failure (36 seconds), not from the start of the request (30
+      // seconds) and not from the token accepted in between.
+      t.answer(failing);
+      for (const ms of [36_000, 40_999]) {
+        at(ms);
+        await t.refused(await t.k.mint({}, { kid: "k2" }));
+      }
+      expect(t.server.hits()).toBe(2);
+      expect(t.reasons).toEqual([STATUS, BACKOFF, BACKOFF]);
+      at(41_000);
+      await t.refused(await t.k.mint({}, { kid: "k2" }));
+      expect(t.server.hits()).toBe(3);
+    });
+
+    it("does not stretch the back-off when the clock is set back", async () => {
+      const t = await setUp("failing");
+      const token = await t.k.mint();
+      await t.refused(token);
+      // An hour earlier by the clock. Counted only forwards from the failure, the back-off would
+      // last that hour and 5 seconds.
+      at(-3_600_000);
+      await t.refused(token);
+      expect(t.server.hits()).toBe(2);
+      expect(t.reasons).toEqual([STATUS, STATUS]);
+    });
   });
 });
 

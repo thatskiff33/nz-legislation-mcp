@@ -10,6 +10,7 @@ import {
 } from "@modelcontextprotocol/server";
 import {
   createRemoteJWKSet,
+  customFetch,
   errors as joseErrors,
   jwtVerify,
   type JWTPayload,
@@ -32,10 +33,21 @@ const ALGORITHMS = [
 ];
 /**
  * Allowed by jose on nbf, on an iat in the future and on the maximum age. It gives no extra life
- * past exp: the SDK's bearer check (requireBearerAuth in app.ts) tests expiresAt again with no
- * tolerance, so a token this verifier accepts up to 30 seconds past exp is refused there.
+ * past exp: jose would allow it there too, so the verifier checks exp again itself with none.
  */
 const CLOCK_TOLERANCE_SECONDS = 30;
+/** jose's pause after a key set fetch that worked, before an unknown key can cause another. */
+const KEY_SET_COOLDOWN_MS = 30_000;
+/**
+ * The pause after a key set fetch that failed, which jose does not have: nothing is sent to the
+ * key set address for this long. Tokens are verified before any rate limit, so without it every
+ * request that needs the key set would cause a fetch while the address is failing. With it there
+ * is at most one every 5 seconds. The cost: a valid token that needs the key set is refused for up
+ * to this long after the address recovers, that is any token when no key set under 10 minutes old
+ * is cached, or one signed with a key the cached set lacks (owner decisions of 19 and 20 December
+ * 2026, issue #130), so it is kept short.
+ */
+const KEY_SET_BACKOFF_MS = 5_000;
 /** Longest accepted token age (from iat); access tokens are short-lived. */
 const MAX_TOKEN_AGE = "24h";
 const DISCOVERY_TIMEOUT_MS = 10_000;
@@ -162,12 +174,54 @@ export function isSecureKeyUrl(url: URL): boolean {
   );
 }
 
-/** Builds a key source from a JWKS URL (keys are cached and refreshed by jose). */
+/**
+ * Thrown in place of a request to the key set address during the back-off. It has its own code so
+ * that the log tells these refusals from the failed fetch that caused them.
+ */
+class KeySetBackoff extends Error {
+  override readonly name = "KeySetBackoff";
+  readonly code = "key_set_backoff";
+}
+
+/**
+ * Builds a key source from a JWKS URL. jose caches the key set and fetches it again when it is 10
+ * minutes old, or for an unknown key once the cooldown has passed, and requests at the same moment
+ * share one fetch. Added here: after a fetch fails, nothing is sent to the address for
+ * KEY_SET_BACKOFF_MS. Until then jose still verifies tokens from a cached key set under 10 minutes
+ * old, and a token that needs a fetch is refused with KeySetBackoff.
+ */
 export function remoteKeys(jwksUrl: URL): JWTVerifyGetKey {
-  return createRemoteJWKSet(jwksUrl, {
+  /** A request to the key set address has started, and its outcome is not yet recorded. */
+  let fetching = false;
+  /** When the last request to the key set address was seen to have failed, until one works. */
+  let failedAt: number | undefined;
+  const keySet = createRemoteJWKSet(jwksUrl, {
     timeoutDuration: DISCOVERY_TIMEOUT_MS,
-    cooldownDuration: 30_000,
+    cooldownDuration: KEY_SET_COOLDOWN_MS,
+    // jose makes every request to the key set address through this function.
+    [customFetch]: (url, init) => {
+      // Math.abs: a clock that is set back cannot stretch the back-off.
+      if (failedAt !== undefined && Math.abs(Date.now() - failedAt) < KEY_SET_BACKOFF_MS) {
+        throw new KeySetBackoff();
+      }
+      fetching = true;
+      return fetch(url, init);
+    },
   });
+  return async (header, token) => {
+    try {
+      return await keySet(header, token);
+    } finally {
+      // A fetch has ended once jose reports none in flight. It worked if jose is now in its
+      // cooldown, which only a fetch that worked starts. The lookups that waited for a fetch get
+      // here in the same turn of the event loop as the failure, so a request that starts a lookup in
+      // a later turn finds the back-off already recorded.
+      if (fetching && !keySet.reloading) {
+        fetching = false;
+        failedAt = keySet.coolingDown ? undefined : Date.now();
+      }
+    }
+  };
 }
 
 const invalid = (message: string): OAuthError =>
@@ -191,11 +245,24 @@ export function createJwtVerifier(options: JwtVerifierOptions): OAuthTokenVerifi
           requiredClaims: ["exp", "sub", "iat"],
           ...(options.requireAtJwt === true ? { typ: "at+jwt" } : {}),
         }));
+        // RFC 7519 section 4.1.4: the current time must be before exp. For an exp in whole
+        // seconds this is jose's own test with no tolerance: the token is refused from the first
+        // millisecond of that second. The clock is not rounded down as jose rounds it, so an exp
+        // with a fraction is refused from that instant, not at the end of its second. An exp that
+        // is not a number fails this test too.
+        if (!(Date.now() / 1000 < Number(payload.exp))) {
+          throw new joseErrors.JWTExpired(
+            '"exp" claim timestamp check failed',
+            payload,
+            "exp",
+            "check_failed",
+          );
+        }
       } catch (error) {
         options.onReject?.({
           error: error instanceof Error ? error.name : "unknown",
           code:
-            error instanceof joseErrors.JOSEError
+            error instanceof joseErrors.JOSEError || error instanceof KeySetBackoff
               ? error.code
               : error instanceof Error
                 ? "error"

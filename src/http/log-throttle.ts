@@ -2,7 +2,7 @@
  * Throttled warn logging for refusals: at most one record per key per interval, so a flood of
  * bad requests cannot flood the log. The next record for a key carries `suppressedSinceLast`,
  * the number of records not written in between. Keys must come from a fixed set (refusal
- * reasons, jose error codes) so the map stays small.
+ * reasons, token error codes) so the map stays small.
  */
 import type { Logger } from "../logger.js";
 
