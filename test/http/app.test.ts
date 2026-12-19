@@ -1,13 +1,15 @@
 // The HTTP app end to end through the official MCP client (its fetch is the app itself).
+import { createHmac } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { OAuthMetadata } from "@modelcontextprotocol/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createJwtVerifier } from "../../src/http/auth.js";
 import { createHttpApp, type HttpApp } from "../../src/http/app.js";
 import { loadHttpConfig } from "../../src/http/config.js";
 import { silentLogger } from "../../src/logger.js";
 import { deps } from "../tools/harness.js";
-import { ISSUER, RESOURCE, SUBJECT, testKeys } from "./keys.js";
+import { expectInvalidToken, NOT_VALID } from "./challenge.js";
+import { ISSUER, RESOURCE, SUBJECT, resign, testKeys, type TestKeys } from "./keys.js";
 
 const AS: OAuthMetadata = {
   issuer: ISSUER,
@@ -34,11 +36,14 @@ async function oauthApp(rateLimit = "60", extra: Record<string, string> = {}) {
     LEGISLATION_NZ_ALLOWED_ORIGINS: "chatgpt.com",
     LEGISLATION_NZ_RATE_LIMIT_PER_MINUTE: rateLimit,
   });
+  /** Why the verifier refused a token (what the operator log is given). */
+  const reasons: { error: string; code: string }[] = [];
   const verifier = createJwtVerifier({
     issuer: ISSUER,
     audience: RESOURCE,
     resource: new URL(RESOURCE),
     keys: k.keys,
+    onReject: (r) => reasons.push(r),
   });
   const app = createHttpApp({
     config,
@@ -47,7 +52,7 @@ async function oauthApp(rateLimit = "60", extra: Record<string, string> = {}) {
     auth: { verifier, authorizationServer: AS },
   });
   apps.push(app);
-  return { app, k };
+  return { app, k, reasons };
 }
 
 /** Direct connection from this machine. */
@@ -86,6 +91,27 @@ async function connect(app: HttpApp, token?: string) {
   await client.connect(transport);
   return client;
 }
+
+/** A tools/list call with a bearer token (200 when the token is accepted). */
+const post = (
+  app: HttpApp,
+  token: string,
+  body = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}',
+  ip = "203.0.113.1",
+) =>
+  app.fetch(
+    request("/mcp", {
+      method: "POST",
+      body,
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+      },
+    }),
+    { remoteAddress: ip },
+  );
 
 describe("HTTP app with OAuth", () => {
   it("answers health checks with security headers", async () => {
@@ -149,7 +175,7 @@ describe("HTTP app with OAuth", () => {
   it("counts refused subjects against the per-IP limit", async () => {
     const { app, k } = await oauthApp("1"); // per-IP: 5 a minute
     const other = await k.mint({ sub: "intruder" });
-    const post = () =>
+    const send = () =>
       app.fetch(
         request("/mcp", {
           method: "POST",
@@ -158,8 +184,8 @@ describe("HTTP app with OAuth", () => {
         }),
         { remoteAddress: "192.0.2.50" },
       );
-    for (let i = 0; i < 5; i += 1) expect((await post()).status).toBe(403);
-    expect((await post()).status).toBe(429);
+    for (let i = 0; i < 5; i += 1) expect((await send()).status).toBe(403);
+    expect((await send()).status).toBe(429);
   });
 
   it("keeps OAuth discovery on its own per-IP bucket", async () => {
@@ -243,7 +269,7 @@ describe("HTTP app with OAuth", () => {
       now: () => now,
     });
     apps.push(app);
-    const post = () =>
+    const send = () =>
       app.fetch(
         new Request("http://localhost:8080/mcp", {
           method: "POST",
@@ -252,37 +278,17 @@ describe("HTTP app with OAuth", () => {
         }),
         LOCAL,
       );
-    expect((await post()).status).not.toBe(429);
-    expect((await post()).status).not.toBe(429);
-    const limited = await post();
+    expect((await send()).status).not.toBe(429);
+    expect((await send()).status).not.toBe(429);
+    const limited = await send();
     expect(limited.status).toBe(429);
     expect(limited.headers.get("retry-after")).toBe("60");
     now += 60_000;
-    expect((await post()).status).not.toBe(429);
+    expect((await send()).status).not.toBe(429);
   });
 });
 
 describe("HTTP app abuse controls", () => {
-  const post = (
-    app: HttpApp,
-    token: string,
-    body = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}',
-    ip = "203.0.113.1",
-  ) =>
-    app.fetch(
-      request("/mcp", {
-        method: "POST",
-        body,
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          "mcp-protocol-version": "2025-06-18",
-        },
-      }),
-      { remoteAddress: ip },
-    );
-
   it("limits per user, so fresh OAuth client ids do not reset the limit", async () => {
     const { app, k } = await oauthApp("2");
     const statuses = [];
@@ -349,9 +355,10 @@ describe("HTTP app abuse controls", () => {
           remoteAddress: "192.0.2.9",
         },
       );
-    const statuses = [];
-    for (let i = 0; i < 7; i += 1) statuses.push((await junk()).status);
-    expect(statuses).toEqual([401, 401, 401, 401, 401, 429, 429]);
+    const responses = [];
+    for (let i = 0; i < 7; i += 1) responses.push(await junk());
+    expect(responses.map((r) => r.status)).toEqual([401, 401, 401, 401, 401, 429, 429]);
+    expectInvalidToken(responses[0], NOT_VALID);
     // Same IP (e.g. a shared reverse proxy), valid owner token: still served.
     expect((await post(app, await k.mint(), undefined, "192.0.2.9")).status).not.toBe(429);
   });
@@ -381,6 +388,117 @@ describe("HTTP app abuse controls", () => {
     });
     apps.push(app);
     expect((await post(app, "opaque")).status).toBe(403);
+  });
+});
+
+describe("HTTP app token refusals", () => {
+  const SERVER_KEY = { kid: "k1" };
+
+  it("serves a token assembled by hand when its signature is right", async () => {
+    // The control for the forgeries below: resign() itself produces tokens the server accepts.
+    const { app, k, reasons } = await oauthApp();
+    const token = await resign(await k.mint(), { alg: "ES256", ...SERVER_KEY }, k.ecdsa("SHA-256"));
+    expect((await post(app, token)).status).toBe(200);
+    expect(reasons).toEqual([]);
+  });
+
+  it.each<[string, (k: TestKeys) => Promise<string>, string]>([
+    [
+      "an unsigned token (alg none)",
+      async (k) => resign(await k.mint(), { alg: "none", ...SERVER_KEY }, () => new Uint8Array()),
+      "ERR_JOSE_ALG_NOT_ALLOWED",
+    ],
+    [
+      "a token signed with HS256, with the public key as the secret",
+      async (k) =>
+        resign(await k.mint(), { alg: "HS256", ...SERVER_KEY }, (input) =>
+          createHmac("sha256", k.publicPem).update(input).digest(),
+        ),
+      "ERR_JOSE_ALG_NOT_ALLOWED",
+    ],
+    [
+      "a token that says RS256 but is signed by the EC key",
+      async (k) => resign(await k.mint(), { alg: "RS256", ...SERVER_KEY }, k.ecdsa("SHA-256")),
+      "ERR_JWKS_NO_MATCHING_KEY",
+    ],
+    [
+      "a token that says ES256 but is signed with another hash",
+      async (k) => resign(await k.mint(), { alg: "ES256", ...SERVER_KEY }, k.ecdsa("SHA-384")),
+      "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
+    ],
+    [
+      "a token signed with an unknown kid",
+      (k) => k.mint({}, { kid: "k2" }),
+      "ERR_JWKS_NO_MATCHING_KEY",
+    ],
+  ])("refuses %s", async (_name, forge, code) => {
+    const { app, k, reasons } = await oauthApp();
+    expectInvalidToken(await post(app, await forge(k)), NOT_VALID);
+    expect(reasons.map((r) => r.code)).toEqual([code]);
+  });
+
+  /** A token signed properly with the server's key, but without one claim. */
+  const without = async (k: TestKeys, claim: string) =>
+    resign(await k.mint(), { alg: "ES256", ...SERVER_KEY }, k.ecdsa("SHA-256"), [claim]);
+  const MISSING_CLAIM = {
+    error: "JWTClaimValidationFailed",
+    code: "ERR_JWT_CLAIM_VALIDATION_FAILED",
+  };
+
+  // exp and sub are refused here only because the verifier requires them. Without that, a token
+  // with no exp is refused later by the MCP SDK ("Token has no expiration time", not logged), and
+  // one with no sub by the verifier's own subject check (code missing_sub).
+  it.each(["exp", "sub"])("refuses a properly signed token with no %s", async (claim) => {
+    const { app, k, reasons } = await oauthApp();
+    expectInvalidToken(await post(app, await without(k, claim)), NOT_VALID);
+    expect(reasons).toEqual([MISSING_CLAIM]);
+  });
+
+  it("refuses a properly signed token with no iat", async () => {
+    // This cannot tell the two checks that need iat apart: the verifier requires it, and jose's
+    // maximum-age check asks for it too, with the same error. Either alone refuses the token.
+    const { app, k, reasons } = await oauthApp();
+    expectInvalidToken(await post(app, await without(k, "iat")), NOT_VALID);
+    expect(reasons).toEqual([MISSING_CLAIM]);
+  });
+});
+
+describe("HTTP app clock tolerance", () => {
+  // The clock is stopped, so the offsets (in seconds) are exact. The verifier's tolerance is 30.
+  const NOW = Date.parse("2026-12-19T00:00:00Z") / 1000;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW * 1000 });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([1, 10, 29])(
+    "refuses a token that expired %i seconds ago, with no tolerance",
+    async (seconds) => {
+      const { app, k, reasons } = await oauthApp();
+      const res = await post(app, await k.mint({}, { expiresIn: NOW - seconds }));
+      // The MCP SDK's own expiry check refuses it. The verifier, which allows 30 seconds, had
+      // accepted it, so it reports no refusal to log.
+      expectInvalidToken(res, "Token has expired");
+      expect(reasons).toEqual([]);
+    },
+  );
+
+  it.each([31, 120])("refuses a token that expired %i seconds ago", async (seconds) => {
+    const { app, k, reasons } = await oauthApp();
+    const res = await post(app, await k.mint({}, { expiresIn: NOW - seconds }));
+    expectInvalidToken(res, "The access token has expired.");
+    expect(reasons).toEqual([{ error: "JWTExpired", code: "ERR_JWT_EXPIRED" }]);
+  });
+
+  it.each(["nbf", "iat"])("allows %s up to 30 seconds in the future", async (claim) => {
+    const { app, k, reasons } = await oauthApp();
+    expect((await post(app, await k.mint({ [claim]: NOW + 29 }))).status).toBe(200);
+    expectInvalidToken(await post(app, await k.mint({ [claim]: NOW + 31 })), NOT_VALID);
+    expect(reasons).toEqual([
+      { error: "JWTClaimValidationFailed", code: "ERR_JWT_CLAIM_VALIDATION_FAILED" },
+    ]);
   });
 });
 
