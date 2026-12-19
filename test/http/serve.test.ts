@@ -193,21 +193,19 @@ describe("serveHttp", () => {
     }
   });
 
-  it("refuses a token just past its expiry without a log record", async () => {
+  it("logs a token just past its expiry, without the token", async () => {
     const k = await testKeys();
     const server = await keyServer(publish(k.jwks));
     try {
       const { t, post } = await startWithKeySet(server.url);
-      const seconds = Math.floor(Date.now() / 1000);
-      // Inside the verifier's 30 seconds of tolerance: the MCP SDK's expiry check refuses it,
-      // and that check has no log.
-      const recent = await k.mint({ sub: "me" }, { expiresIn: seconds - 10 });
-      expectInvalidToken(await post(recent), "Token has expired");
-      expect(t.stderr.join("")).not.toContain("refused");
-      // Beyond the tolerance the verifier refuses it, and that is logged.
-      const old = await k.mint({ sub: "me" }, { expiresIn: seconds - 120 });
-      expectInvalidToken(await post(old), "The access token has expired.");
-      expect(t.stderr.join("")).toContain('"error":"JWTExpired","code":"ERR_JWT_EXPIRED"');
+      // Ten seconds past exp is inside the 30 seconds jose allows on other claims. The verifier
+      // allows none on exp, so it refuses the token and the refusal is logged.
+      const token = await k.mint({ sub: "me" }, { expiresIn: Math.floor(Date.now() / 1000) - 10 });
+      expectInvalidToken(await post(token), "The access token has expired.");
+      const logged = t.stderr.join("");
+      expect(logged).toContain('"message":"access token refused"');
+      expect(logged).toContain('"error":"JWTExpired","code":"ERR_JWT_EXPIRED"');
+      expect(logged).not.toContain(token);
     } finally {
       await server.close();
     }

@@ -32,8 +32,7 @@ const ALGORITHMS = [
 ];
 /**
  * Allowed by jose on nbf, on an iat in the future and on the maximum age. It gives no extra life
- * past exp: the SDK's bearer check (requireBearerAuth in app.ts) tests expiresAt again with no
- * tolerance, so a token this verifier accepts up to 30 seconds past exp is refused there.
+ * past exp: jose would allow it there too, so the verifier checks exp again itself with none.
  */
 const CLOCK_TOLERANCE_SECONDS = 30;
 /** Longest accepted token age (from iat); access tokens are short-lived. */
@@ -191,6 +190,19 @@ export function createJwtVerifier(options: JwtVerifierOptions): OAuthTokenVerifi
           requiredClaims: ["exp", "sub", "iat"],
           ...(options.requireAtJwt === true ? { typ: "at+jwt" } : {}),
         }));
+        // RFC 7519 section 4.1.4: the current time must be before exp. For an exp in whole
+        // seconds this is jose's own test with no tolerance: the token is refused from the first
+        // millisecond of that second. The clock is not rounded down as jose rounds it, so an exp
+        // with a fraction is refused from that instant, not at the end of its second. An exp that
+        // is not a number fails this test too.
+        if (!(Date.now() / 1000 < Number(payload.exp))) {
+          throw new joseErrors.JWTExpired(
+            '"exp" claim timestamp check failed',
+            payload,
+            "exp",
+            "check_failed",
+          );
+        }
       } catch (error) {
         options.onReject?.({
           error: error instanceof Error ? error.name : "unknown",

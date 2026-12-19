@@ -138,9 +138,10 @@ describe("createJwtVerifier", () => {
 
   it.each(["exp", "sub", "iat"])("requires the %s claim", async (claim) => {
     // The token is signed properly and lacks only this claim. The required-claims check is what
-    // refuses it for exp (the verifier would otherwise accept it) and for sub (the code would
-    // otherwise be missing_sub). For iat, jose's maximum-age check asks for the claim too, with
-    // the same error, so this cannot tell those two checks apart.
+    // gives this answer for exp (the verifier's own expiry check would otherwise refuse it as
+    // expired, with code ERR_JWT_EXPIRED) and for sub (the code would otherwise be missing_sub).
+    // For iat, jose's maximum-age check asks for the claim too, with the same error, so this
+    // cannot tell those two checks apart.
     const reasons: { error: string; code: string }[] = [];
     const k = await testKeys();
     const verify = createJwtVerifier({
@@ -175,9 +176,11 @@ describe("createJwtVerifier", () => {
 });
 
 describe("createJwtVerifier clock tolerance", () => {
-  // The clock is stopped, so the offsets (in seconds) are exact. The tolerance is 30 seconds.
+  // The clock is stopped, so the offsets are exact. The tolerance is 30 seconds on nbf, on an iat
+  // in the future and on the maximum age, and none on exp.
   const NOW = Date.parse("2026-12-19T00:00:00Z") / 1000;
   const DAY = 86_400;
+  const EXPIRED = { error: "JWTExpired", code: "ERR_JWT_EXPIRED" };
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW * 1000 });
   });
@@ -185,22 +188,69 @@ describe("createJwtVerifier clock tolerance", () => {
     vi.useRealTimers();
   });
 
-  it.each([1, 10, 29])(
-    "accepts a token that expired %i seconds ago (the HTTP app then refuses it)",
+  /** A verifier that also collects the reasons it gives for refusals. */
+  async function logged() {
+    const k = await testKeys();
+    const reasons: { error: string; code: string }[] = [];
+    const verify = createJwtVerifier({
+      issuer: ISSUER,
+      audience: RESOURCE,
+      resource,
+      keys: k.keys,
+      onReject: (r) => reasons.push(r),
+    });
+    return { ...k, verify, reasons };
+  }
+
+  it("accepts a token 1 second before its expiry", async () => {
+    const v = await logged();
+    const info = await v.verify.verifyAccessToken(await v.mint({}, { expiresIn: NOW + 1 }));
+    expect(info.expiresAt).toBe(NOW + 1);
+    expect(v.reasons).toEqual([]);
+  });
+
+  it.each([0, 1, 10, 29, 30, 31, 120])(
+    "refuses a token %i seconds past its expiry, and reports it as expired",
     async (seconds) => {
-      // What the app does with such a token is in app.test.ts ("HTTP app clock tolerance").
-      const v = await verifier();
-      const info = await v.verify.verifyAccessToken(await v.mint({}, { expiresIn: NOW - seconds }));
-      expect(info.expiresAt).toBe(NOW - seconds);
+      const v = await logged();
+      const token = await v.mint({}, { expiresIn: NOW - seconds });
+      expect(await rejection(v.verify.verifyAccessToken(token))).toBe(
+        "The access token has expired.",
+      );
+      expect(v.reasons).toEqual([EXPIRED]);
     },
   );
 
-  it.each([31, 120])("rejects a token that expired %i seconds ago", async (seconds) => {
-    const v = await verifier();
-    const token = await v.mint({}, { expiresIn: NOW - seconds });
-    expect(await rejection(v.verify.verifyAccessToken(token))).toBe(
-      "The access token has expired.",
-    );
+  it("refuses a token from the first millisecond of the second its exp names", async () => {
+    const v = await logged();
+    const token = await v.mint({}, { expiresIn: NOW + 1 });
+    // One millisecond before, the current time is still before exp.
+    vi.setSystemTime(NOW * 1000 + 999);
+    expect((await v.verify.verifyAccessToken(token)).expiresAt).toBe(NOW + 1);
+    expect(v.reasons).toEqual([]);
+    for (const ms of [1000, 1001]) {
+      vi.setSystemTime(NOW * 1000 + ms);
+      expect(await rejection(v.verify.verifyAccessToken(token))).toBe(
+        "The access token has expired.",
+      );
+    }
+    expect(v.reasons).toEqual([EXPIRED, EXPIRED]);
+  });
+
+  it("refuses a token whose exp has a fraction from that instant, not a second later", async () => {
+    // RFC 7519 lets exp carry a fraction of a second. jose rounds the clock down to whole
+    // seconds, which would let this token live until the end of the second.
+    const v = await logged();
+    const token = await v.mint({}, { expiresIn: NOW + 0.5 });
+    vi.setSystemTime(NOW * 1000 + 499);
+    expect((await v.verify.verifyAccessToken(token)).expiresAt).toBe(NOW + 0.5);
+    for (const ms of [500, 501, 999]) {
+      vi.setSystemTime(NOW * 1000 + ms);
+      expect(await rejection(v.verify.verifyAccessToken(token))).toBe(
+        "The access token has expired.",
+      );
+    }
+    expect(v.reasons).toEqual([EXPIRED, EXPIRED, EXPIRED]);
   });
 
   it.each(["nbf", "iat"])("allows %s up to 30 seconds in the future", async (claim) => {
@@ -217,6 +267,13 @@ describe("createJwtVerifier clock tolerance", () => {
     expect(
       await rejection(v.verify.verifyAccessToken(await v.mint({ iat: NOW - DAY - 31 }))),
     ).toContain("expired");
+  });
+
+  it("allows exactly 30 seconds on nbf, a future iat and the maximum age", async () => {
+    const v = await verifier();
+    for (const claims of [{ nbf: NOW + 30 }, { iat: NOW + 30 }, { iat: NOW - DAY - 30 }]) {
+      expect(await v.verify.verifyAccessToken(await v.mint(claims))).toBeTruthy();
+    }
   });
 });
 
