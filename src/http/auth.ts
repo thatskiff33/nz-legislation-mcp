@@ -42,9 +42,10 @@ const KEY_SET_COOLDOWN_MS = 30_000;
  * The pause after a key set fetch that failed, which jose does not have: nothing is sent to the
  * key set address for this long. Tokens are verified before any rate limit, so without it every
  * request that needs the key set would cause a fetch while the address is failing. With it there
- * is at most one every 5 seconds. The cost: when no key set under 10 minutes old is cached, valid
- * tokens are refused for up to this long after the address recovers (owner decision, 19 December
- * 2026, issue #130), so it is kept short.
+ * is at most one every 5 seconds. The cost: a valid token that needs the key set is refused for up
+ * to this long after the address recovers, that is any token when no key set under 10 minutes old
+ * is cached, or one signed with a key the cached set lacks (owner decision, 19 December 2026,
+ * issue #130), so it is kept short.
  */
 const KEY_SET_BACKOFF_MS = 5_000;
 /** Longest accepted token age (from iat); access tokens are short-lived. */
@@ -213,7 +214,8 @@ export function remoteKeys(jwksUrl: URL): JWTVerifyGetKey {
     } finally {
       // A fetch has ended once jose reports none in flight. It worked if jose is now in its
       // cooldown, which only a fetch that worked starts. The lookups that waited for a fetch get
-      // here as soon as it fails, before a later lookup can ask for another.
+      // here in the same turn of the event loop as the failure, so a request that starts a lookup in
+      // a later turn finds the back-off already recorded.
       if (fetching && !keySet.reloading) {
         fetching = false;
         failedAt = keySet.coolingDown ? undefined : Date.now();
