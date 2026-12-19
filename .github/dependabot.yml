@@ -19,7 +19,11 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     commit-message:
-      prefix: "build(deps)"
+      # Runtime dependencies are exact pins (issue #127): an update changes what npm users
+      # install, so its commit must count towards a release and show in the changelog.
+      # release-please lists "fix" commits and leaves "build" commits out.
+      prefix: "fix(deps)"
+      prefix-development: "build(deps)"
   - package-ecosystem: github-actions
     directory: /
     schedule:

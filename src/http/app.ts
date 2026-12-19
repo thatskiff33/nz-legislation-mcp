@@ -349,9 +349,10 @@ export function createHttpApp(options: HttpAppOptions): HttpApp {
       if (result instanceof Response) {
         if (ipLimiter.take(ip)) {
           // 403: a token the verifier accepted, without the required scopes. A 401 is not
-          // logged here: the verifier logs the tokens it refuses, and the SDK's own refusals (an
-          // Authorization header that is not a bearer token, or a token up to 30 seconds past
-          // its exp that has the scopes) are not logged at all.
+          // logged here: the verifier logs the tokens it refuses, expired ones included, and the
+          // SDK's own refusals are not logged at all (an Authorization header that is not a
+          // bearer token, or a token whose exp passes between the verifier's check and the
+          // SDK's).
           if (result.status === 403) refused("insufficient_scope");
           return result;
         }

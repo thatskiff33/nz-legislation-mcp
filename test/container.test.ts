@@ -51,6 +51,27 @@ describe("container workflow", () => {
     expect(build.indexOf("trivy-action@")).toBeLessThan(build.indexOf("docker/login-action@"));
   });
 
+  it("installs cosign before the registry login and before any tag is created (#136)", () => {
+    // A failed installer download must stop the merge job before it tags anything, so it cannot
+    // leave tags pushed and unsigned. Comment lines are left out: they are not steps.
+    const jobs = workflow
+      .slice(workflow.indexOf("\njobs:\n"))
+      .split("\n")
+      .filter((line) => !/^\s*#/u.test(line))
+      .join("\n");
+    const merge = jobs.slice(jobs.indexOf("\n  merge:\n"));
+    const at = (text: string): number => merge.indexOf(text);
+    const installer = at("      - uses: sigstore/cosign-installer@");
+    expect(installer).toBeGreaterThan(0);
+    expect(installer).toBeLessThan(at("docker/login-action@"));
+    expect(installer).toBeLessThan(at("docker buildx imagetools create"));
+    expect(at("docker buildx imagetools create")).toBeLessThan(at("cosign sign "));
+    // One installer, one tagging command and one signing command in the whole workflow.
+    for (const once of ["sigstore/cosign-installer@", "imagetools create", "cosign sign "]) {
+      expect(jobs.split(once).length - 1, once).toBe(1);
+    }
+  });
+
   it("checks the tagged index holds exactly the images just built before signing", () => {
     expect(workflow).toContain('[[ -n "$expected" && "$expected" == "$actual" ]]');
   });

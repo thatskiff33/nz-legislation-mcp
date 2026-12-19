@@ -144,3 +144,15 @@ Vendor documentation: https://geminicli.com/docs/tools/mcp-server/
 ## Other clients
 
 Any MCP client that can start a local (stdio) server can use it: the command is `npx` with arguments `-y nz-legislation-mcp`. Check your client's documentation for where to add it.
+
+## Pinning a version
+
+The `npx` commands and settings above name no version, so `npx` checks npm at each start and runs the latest release, unless a copy is installed globally, or in the current folder or a folder above it. To stay on one release, write its version after the package name, wherever `nz-legislation-mcp` follows `-y` in a command or in `args` (the one-click links always add the form without a version):
+
+```sh
+npx -y nz-legislation-mcp@<version>
+```
+
+Released versions are listed on the [GitHub releases](https://github.com/thatskiff33/nz-legislation-mcp/releases) page, and `npm view nz-legislation-mcp versions` prints them. The trade-off: a pinned client does not receive fixes, security fixes included, until you change the number yourself.
+
+Two ways of installing are already pinned. The Claude Code plugin runs the one release it names, and moves on when the plugin is updated. The Claude Desktop bundle holds its own copy of the server and its dependencies, and fetches nothing from npm.
