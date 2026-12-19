@@ -1,0 +1,159 @@
+// Supply-chain rules that must not regress: every action in every workflow is pinned by commit,
+// and the 14-day wait on new package versions has no standing exception (issue #132). Files are
+// read as text.
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const ROOT = join(import.meta.dirname, "..");
+const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
+
+describe("every workflow", () => {
+  const files = readdirSync(join(ROOT, ".github/workflows")).filter((name) =>
+    /\.ya?ml$/u.test(name),
+  );
+  /** Every "uses:" value in every workflow, comment included, with the file it is in. */
+  const uses = files.flatMap((file) =>
+    [...read(`.github/workflows/${file}`).matchAll(/^\s+(?:- )?uses: (.*)$/gmu)].map((m) => ({
+      file,
+      value: String(m[1]),
+    })),
+  );
+
+  it("is read by these tests, the scheduled security checks included", () => {
+    expect(files).toContain("ci.yml");
+    expect(files).toContain("scheduled-security.yml");
+    expect(uses.length).toBeGreaterThan(40);
+  });
+
+  it("pins every action by full commit SHA, with the version in a comment", () => {
+    for (const { file, value } of uses) {
+      // A workflow of this repository, called by path, is the only thing not pinned.
+      if (value.startsWith("./.github/workflows/")) continue;
+      expect(value, file).toMatch(
+        /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@[0-9a-f]{40} # v\d+\.\d+\.\d+$/u,
+      );
+    }
+  });
+
+  it("pins each action to one commit and version across all workflows", () => {
+    const pins = new Map<string, Set<string>>();
+    for (const { value } of uses) {
+      const pinned = /^([\w.-]+\/[\w.-]+)(?:\/[\w.-]+)*(@[0-9a-f]{40} # v[\d.]+)$/u.exec(value);
+      if (pinned === null) continue;
+      const repository = String(pinned[1]);
+      pins.set(repository, (pins.get(repository) ?? new Set<string>()).add(String(pinned[2])));
+    }
+    expect(pins.size).toBeGreaterThan(10);
+    for (const [repository, seen] of pins) expect([...seen], repository).toHaveLength(1);
+  });
+});
+
+/** Whole days from one YYYY-MM-DD date to another (NaN if either is not a real date). */
+function daysBetween(from: string, to: string): number {
+  const day = (text: string): number => {
+    const time = Date.parse(`${text}T00:00:00Z`);
+    // Date.parse accepts 2026-02-31 as 3 March; a real date writes back as itself.
+    return new Date(time).toISOString().startsWith(text) ? time / 86_400_000 : Number.NaN;
+  };
+  return day(to) - day(from);
+}
+
+/**
+ * What is wrong with the cooldown waivers in a pnpm-workspace.yaml (an empty list if nothing is).
+ * The rules are those of docs/development.md, "Security fix fast path": each entry of
+ * minimumReleaseAgeExclude is one package at one exact version, and the line directly above it
+ * names the advisory, the issue, the day the version was published and the day the entry goes,
+ * which is at most 15 days later (14 full days, rounded up to the end of the UTC day).
+ */
+function waiverProblems(workspace: string): string[] {
+  const lines = workspace.split("\n");
+  const keys = lines.flatMap((line, i) => (/^minimumReleaseAgeExclude\b/u.test(line) ? [i] : []));
+  if (keys.length === 0) return [];
+  const start = keys[0] ?? 0;
+  if (keys.length > 1) return ["minimumReleaseAgeExclude appears more than once"];
+  if (lines[start] !== "minimumReleaseAgeExclude:") {
+    return ["minimumReleaseAgeExclude must be a block list: the key alone on its line"];
+  }
+  const WAIVER =
+    /^ {2}# Waiver: (?:GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}|CVE-\d{4}-\d{4,}), issue #\d+, published (\d{4}-\d{2}-\d{2}), remove by (\d{4}-\d{2}-\d{2})\.$/u;
+  const ENTRY = /^ {2}- (["']?)(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*@\d+\.\d+\.\d+\1$/u;
+  const problems: string[] = [];
+  let entries = 0;
+  let pending = false; // a waiver line is waiting for its entry
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    // The list ends at the next top-level key or comment ("- x" at the margin is still the list).
+    if (line.trim() !== "" && !/^[ -]/u.test(line)) break;
+    const at = `line ${String(i + 1)}`;
+    const waiver = WAIVER.exec(line);
+    if (pending && !ENTRY.test(line)) {
+      problems.push(`${at}: a waiver line must have its entry on the next line`);
+    }
+    if (waiver !== null) {
+      const days = daysBetween(String(waiver[1]), String(waiver[2]));
+      if (!(days >= 1 && days <= 15)) {
+        problems.push(`${at}: "remove by" must be 1 to 15 days after "published"`);
+      }
+    } else if (ENTRY.test(line)) {
+      entries += 1;
+      if (!pending) problems.push(`${at}: an entry needs its own waiver line directly above`);
+    } else if (line.trim() !== "") {
+      problems.push(`${at}: not a waiver line or one package at one exact version`);
+    }
+    pending = waiver !== null;
+  }
+  if (pending) problems.push("the last waiver line has no entry");
+  if (entries === 0) problems.push("minimumReleaseAgeExclude has no entries: remove the key");
+  return problems;
+}
+
+describe("the 14-day wait on new package versions (pnpm-workspace.yaml)", () => {
+  const workspace = read("pnpm-workspace.yaml");
+  const waiver = "  # Waiver: GHSA-cfgh-2345-jmpq, issue #150, published 2026-12-14, remove by";
+  const one = `minimumReleaseAge: 20160\nminimumReleaseAgeExclude:\n${waiver} 2026-12-29.\n  - sax@1.8.1\n`;
+
+  it("is 14 days, enforced, and checked again for every entry of the lockfile", () => {
+    expect(workspace).toMatch(/^minimumReleaseAge: 20160$/mu);
+    // The settings that would switch the check off for everything (pnpm 11 documentation).
+    expect(workspace).not.toMatch(/^(?:minimumReleaseAgeStrict|trustLockfile)\b/mu);
+  });
+
+  it("has no waiver that is not one exact version with its advisory, issue and dates", () => {
+    expect(waiverProblems(workspace)).toEqual([]);
+  });
+
+  it("accepts a waiver written as the fast path says", () => {
+    expect(waiverProblems("minimumReleaseAge: 20160\nstrictDepBuilds: true\n")).toEqual([]);
+    expect(waiverProblems(one)).toEqual([]);
+    const two = `${one}${waiver.replace("GHSA-cfgh-2345-jmpq", "CVE-2026-12345")} 2026-12-15.\n  - "@scope/name@2.0.0"\nstrictDepBuilds: true\n`;
+    expect(waiverProblems(two)).toEqual([]);
+  });
+
+  it.each([
+    ["no waiver line", "minimumReleaseAgeExclude:\n  - sax@1.8.1\n"],
+    ["a plain comment", "minimumReleaseAgeExclude:\n  # needed for the fix\n  - sax@1.8.1\n"],
+    ["no advisory", one.replace("GHSA-cfgh-2345-jmpq", "security fix")],
+    ["no issue", one.replace(", issue #150", "")],
+    ["no dates", one.replace(", published 2026-12-14, remove by 2026-12-29", "")],
+    ["a date that does not exist", one.replace("2026-12-14", "2026-02-31")],
+    ["removal more than 15 days after publication", one.replace("2026-12-29", "2026-12-30")],
+    ["removal before publication", one.replace("2026-12-29", "2026-12-13")],
+    ["a bare package name", one.replace("sax@1.8.1", "sax")],
+    ["a pattern", one.replace("sax@1.8.1", "'@scope/*'")],
+    ["a pattern with a version", one.replace("sax@1.8.1", "'@scope/tool-*@1.2.3'")],
+    ["a range", one.replace("sax@1.8.1", "sax@^1.8.1")],
+    ["two versions in one entry", one.replace("sax@1.8.1", "sax@1.8.1 || 1.8.2")],
+    ["two entries under one waiver line", `${one}  - zod@4.6.8\n`],
+    ["a waiver line with no entry", `${one}${waiver} 2026-12-29.\n`],
+    [
+      "a waiver line not directly above its entry",
+      one.replace(".\n  - sax", ".\n\n  # note\n  - sax"),
+    ],
+    ["a list written on one line", "minimumReleaseAgeExclude: [sax@1.8.1]\n"],
+    ["an empty list", "minimumReleaseAgeExclude:\nstrictDepBuilds: true\n"],
+    ["the key twice", `${one}${one}`],
+  ])("refuses %s", (_name, text) => {
+    expect(waiverProblems(text)).not.toEqual([]);
+  });
+});

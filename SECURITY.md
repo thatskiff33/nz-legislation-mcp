@@ -12,6 +12,14 @@ Do not open a public issue.
 
 Include what you found, how to reproduce it, and the impact you expect. We aim to acknowledge reports promptly, normally within 5 New Zealand working days, and to agree a disclosure timeline with you.
 
+## How fixes are released
+
+A fix for a vulnerability that affects users of this server is released as soon as practicable. There is no fixed target time. It ships as a new release of the current major version: the npm package, the Claude Desktop bundle and the container image together. A published container image is never rebuilt or replaced in place, so the fix for an image is the next release's image. The steps are in [docs/development.md](docs/development.md), "Security fix fast path".
+
+A workflow (`.github/workflows/scheduled-security.yml`) is scheduled to run every day. It checks the dependencies locked on `main` against known advisories, and scans the newest published container image for high and critical vulnerabilities that have a fix. When either check does not pass, it opens an issue labelled `security`. Images of earlier releases are not scanned again.
+
+Fixes are announced in the [release notes](https://github.com/thatskiff33/nz-legislation-mcp/releases) and, for a vulnerability that affects users, in a [security advisory](https://github.com/thatskiff33/nz-legislation-mcp/security/advisories) on this repository.
+
 ## Scope
 
 In scope:
