@@ -445,9 +445,9 @@ describe("HTTP app token refusals", () => {
     code: "ERR_JWT_CLAIM_VALIDATION_FAILED",
   };
 
-  // exp and sub are refused here only because the verifier requires them. Without that, a token
-  // with no exp is refused later by the MCP SDK ("Token has no expiration time", not logged), and
-  // one with no sub by the verifier's own subject check (code missing_sub).
+  // exp and sub get this answer only because the verifier requires them. Without that, a token
+  // with no exp is refused by the verifier's own expiry check (as expired, code ERR_JWT_EXPIRED),
+  // and one with no sub by its subject check (code missing_sub).
   it.each(["exp", "sub"])("refuses a properly signed token with no %s", async (claim) => {
     const { app, k, reasons } = await oauthApp();
     expectInvalidToken(await post(app, await without(k, claim)), NOT_VALID);
@@ -464,8 +464,10 @@ describe("HTTP app token refusals", () => {
 });
 
 describe("HTTP app clock tolerance", () => {
-  // The clock is stopped, so the offsets (in seconds) are exact. The verifier's tolerance is 30.
+  // The clock is stopped, so the offsets are exact. The verifier's tolerance is 30 seconds on nbf
+  // and on an iat in the future, and none on exp.
   const NOW = Date.parse("2026-12-19T00:00:00Z") / 1000;
+  const EXPIRED = { error: "JWTExpired", code: "ERR_JWT_EXPIRED" };
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW * 1000 });
   });
@@ -473,23 +475,84 @@ describe("HTTP app clock tolerance", () => {
     vi.useRealTimers();
   });
 
-  it.each([1, 10, 29])(
-    "refuses a token that expired %i seconds ago, with no tolerance",
+  it("serves a token 1 second before its expiry", async () => {
+    const { app, k, reasons } = await oauthApp();
+    expect((await post(app, await k.mint({}, { expiresIn: NOW + 1 }))).status).toBe(200);
+    expect(reasons).toEqual([]);
+  });
+
+  it.each([0, 1, 10, 29, 30, 31, 120])(
+    "refuses a token %i seconds past its expiry, and reports it as expired",
     async (seconds) => {
       const { app, k, reasons } = await oauthApp();
       const res = await post(app, await k.mint({}, { expiresIn: NOW - seconds }));
-      // The MCP SDK's own expiry check refuses it. The verifier, which allows 30 seconds, had
-      // accepted it, so it reports no refusal to log.
-      expectInvalidToken(res, "Token has expired");
-      expect(reasons).toEqual([]);
+      // The verifier refuses it, so the refusal has the verifier's message and a reason to log.
+      expectInvalidToken(res, "The access token has expired.");
+      expect(reasons).toEqual([EXPIRED]);
     },
   );
 
-  it.each([31, 120])("refuses a token that expired %i seconds ago", async (seconds) => {
+  it.each([0, 1, 29])(
+    "refuses a token %i seconds past its expiry the same way when it lacks the required scope",
+    async (seconds) => {
+      const { app, k, reasons } = await oauthApp();
+      const token = await k.mint({ scope: "read" }, { expiresIn: NOW - seconds });
+      expectInvalidToken(await post(app, token), "The access token has expired.");
+      expect(reasons).toEqual([EXPIRED]);
+    },
+  );
+
+  it("refuses a token from the first millisecond of the second its exp names", async () => {
     const { app, k, reasons } = await oauthApp();
-    const res = await post(app, await k.mint({}, { expiresIn: NOW - seconds }));
-    expectInvalidToken(res, "The access token has expired.");
-    expect(reasons).toEqual([{ error: "JWTExpired", code: "ERR_JWT_EXPIRED" }]);
+    const token = await k.mint({}, { expiresIn: NOW + 1 });
+    // One millisecond before, the current time is still before exp.
+    vi.setSystemTime(NOW * 1000 + 999);
+    expect((await post(app, token)).status).toBe(200);
+    expect(reasons).toEqual([]);
+    for (const ms of [1000, 1001]) {
+      vi.setSystemTime(NOW * 1000 + ms);
+      expectInvalidToken(await post(app, token), "The access token has expired.");
+    }
+    expect(reasons).toEqual([EXPIRED, EXPIRED]);
+  });
+
+  it("leaves the MCP SDK's own expiry check in place behind the verifier", async () => {
+    // The SDK tests the expiry again after the verifier. It can only refuse a token whose exp
+    // passes between the two checks, which this verifier brings about by moving the clock. That
+    // refusal has the SDK's message and gives the verifier nothing to log.
+    const k = await testKeys();
+    const reasons: { error: string; code: string }[] = [];
+    const inner = createJwtVerifier({
+      issuer: ISSUER,
+      audience: RESOURCE,
+      resource: new URL(RESOURCE),
+      keys: k.keys,
+      onReject: (r) => reasons.push(r),
+    });
+    const app = createHttpApp({
+      config: loadHttpConfig({
+        LEGISLATION_NZ_HTTP_HOST: "0.0.0.0",
+        LEGISLATION_NZ_PUBLIC_URL: RESOURCE,
+        LEGISLATION_NZ_OAUTH_ISSUER: ISSUER,
+        LEGISLATION_NZ_OAUTH_ALLOWED_SUBJECTS: SUBJECT,
+      }),
+      deps: deps([]).deps,
+      logger: silentLogger,
+      auth: {
+        verifier: {
+          verifyAccessToken: async (token) => {
+            const info = await inner.verifyAccessToken(token);
+            vi.setSystemTime(NOW * 1000 + 1001);
+            return info;
+          },
+        },
+        authorizationServer: AS,
+      },
+    });
+    apps.push(app);
+    const res = await post(app, await k.mint({}, { expiresIn: NOW + 1 }));
+    expectInvalidToken(res, "Token has expired");
+    expect(reasons).toEqual([]);
   });
 
   it.each(["nbf", "iat"])("allows %s up to 30 seconds in the future", async (claim) => {
