@@ -241,7 +241,9 @@ Requests refused for the reasons below are logged at `warn` level as `request re
 - `batch_rejected`
 - `not_local` (local mode without sign-in)
 
-Tokens that fail verification are logged separately as `access token refused`, with the error class and code only (never the token). A request with no token at all is normal sign-in discovery and is not logged. Also refused with 401 and not logged: an `Authorization` header that is not `Bearer` followed by a token, and a token up to 30 seconds past its expiry (`Token has expired`) that carries the required scopes. Without them, that token gets 403 `insufficient_scope`, which is logged.
+Tokens that fail verification are logged separately as `access token refused`, with the error class and code only (never the token). An expired token is one of them (`JWTExpired`), however recently it expired and whatever its scopes. A request with no token at all is normal sign-in discovery and is not logged. Also refused with 401 and not logged: an `Authorization` header that is not `Bearer` followed by a token, and a token that expires in the instant between the server's two expiry checks (`Token has expired`).
+
+After a failed fetch of your provider's signing keys, the server waits 5 seconds before it asks the key set address again; a token that needs the keys in that time is refused with 401 and logged as `KeySetBackoff` (code `key_set_backoff`). The cost: when the server holds no key set fetched in the last 10 minutes, valid tokens are refused for up to 5 seconds after the address works again.
 
 Each reason (and each token error code) is logged at most once a minute, so a flood of bad requests cannot flood the log. The next record carries `suppressedSinceLast` with the number not logged in between. Within that minute only the first refusal's details are kept.
 

@@ -49,6 +49,8 @@ async function oauthApp(rateLimit = "60", extra: Record<string, string> = {}) {
   clock = 1_000_000;
   const k = await testKeys();
   const { logger, records } = capture();
+  /** Why the verifier refused a token (what serve.ts logs as "access token refused"). */
+  const tokenRefusals: { error: string; code: string }[] = [];
   const app = createHttpApp({
     config: loadHttpConfig({
       ...extra,
@@ -68,12 +70,13 @@ async function oauthApp(rateLimit = "60", extra: Record<string, string> = {}) {
         audience: RESOURCE,
         resource: new URL(RESOURCE),
         keys: k.keys,
+        onReject: (r) => tokenRefusals.push(r),
       }),
       authorizationServer: AS,
     },
   });
   apps.push(app);
-  return { app, k, records };
+  return { app, k, records, tokenRefusals };
 }
 
 const IP = "203.0.113.77";
@@ -204,14 +207,14 @@ describe("refusal logging", () => {
     expectNoPersonalData(records);
   });
 
-  it.each([10, 29])(
-    "logs a token %i seconds past its expiry only when it lacks the required scope",
+  it.each([0, 10, 29])(
+    "refuses a token %i seconds past its expiry as expired, whether or not it has the scope",
     async (seconds) => {
-      // The clock is stopped, so the token is inside the verifier's 30 seconds of tolerance.
+      // The clock is stopped, so the offset is exact.
       const NOW = Date.parse("2026-12-19T00:00:00Z") / 1000;
       vi.useFakeTimers({ toFake: ["Date"], now: NOW * 1000 });
       try {
-        const { app, k, records } = await oauthApp("60", {
+        const { app, k, records, tokenRefusals } = await oauthApp("60", {
           LEGISLATION_NZ_OAUTH_REQUIRED_SCOPES: "mcp",
         });
         const post = async (scope: string) =>
@@ -223,17 +226,15 @@ describe("refusal logging", () => {
             ),
             { remoteAddress: IP },
           );
-        // With the scope, the MCP SDK's expiry check refuses it, and nothing is logged.
-        expectInvalidToken(await post("mcp"), "Token has expired");
+        // The verifier refuses it before the scopes are looked at, so the answer is 401 for both,
+        // and the verifier reports each refusal for the log.
+        for (const scope of ["mcp", "read"]) {
+          expectInvalidToken(await post(scope), "The access token has expired.");
+        }
+        const expired = { error: "JWTExpired", code: "ERR_JWT_EXPIRED" };
+        expect(tokenRefusals).toEqual([expired, expired]);
+        // Neither is a "request refused" record: the token never got as far as the scope check.
         expect(refusals(records)).toEqual([]);
-        // The SDK checks scopes before expiry, so without the scope the answer is 403, logged.
-        const res = await post("read");
-        expect(res.status).toBe(403);
-        const challenge = res.headers.get("www-authenticate") ?? "";
-        expect(challenge).toMatch(/^Bearer error="insufficient_scope"/u);
-        expect(challenge).toContain('scope="mcp"');
-        expect(challenge).toContain("/.well-known/oauth-protected-resource/mcp");
-        expect(refusals(records).map((r) => r.fields)).toEqual([{ reason: "insufficient_scope" }]);
         expectNoPersonalData(records);
       } finally {
         vi.useRealTimers();
