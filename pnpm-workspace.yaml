@@ -4,3 +4,9 @@ minimumReleaseAge: 20160
 # Fail the install if any dependency wants to run a build/install script that is not
 # explicitly allowed (pnpm 11 default, stated here for clarity). Allow per package with allowBuilds.
 strictDepBuilds: true
+# Waivers of the 14-day wait (docs/development.md, "Security fix fast path"): a security fix may
+# list one exact version under minimumReleaseAgeExclude, with this comment line directly above it,
+# and the entry is removed by the date the line gives:
+#   # Waiver: GHSA-xxxx-xxxx-xxxx, issue #123, published 2026-12-14, remove by 2026-12-29.
+#   - example-package@1.2.3
+# test/supply-chain.test.ts fails on an entry without that line, and on a bare name or a pattern.

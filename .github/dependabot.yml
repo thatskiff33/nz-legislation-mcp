@@ -1,4 +1,6 @@
 # Dependabot: weekly grouped updates with a 14-day cooldown (supply-chain hardening).
+# The cooldown delays version updates only. Dependabot security updates are not delayed by it
+# (docs/development.md, "Security fix fast path").
 version: 2
 updates:
   - package-ecosystem: npm
