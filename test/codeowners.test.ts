@@ -7,9 +7,24 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = join(import.meta.dirname, "..");
 const OWNER = "@thatskiff33";
-/** Owner decision, 19 December 2026 (issue #135): the rule files, and what runs for users. */
-const FILES = ["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "PUBLISHING.md"];
-const DIRECTORIES = [".github", "plugins", ".claude-plugin"];
+
+// Owner decisions of 19 and 20 December 2026 (issue #135): the rule files, agent configuration,
+// and what runs on users' and agents' machines.
+/** Files and directories that exist today. Each must still exist, so a rename is noticed. */
+const EXISTING_FILES = ["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "PUBLISHING.md"];
+const EXISTING_DIRECTORIES = [".github", "plugins", ".claude-plugin", "packaging"];
+/**
+ * Paths that may not exist yet but must be owned when they are added: an AGENTS.md or CLAUDE.md
+ * in any directory, the root `.mcp.json`, and files under the root `.claude/`. These are checked by
+ * name only; `.claude/` is not read from disk, because in a main checkout it holds agents' worktrees.
+ */
+const PATHS_THAT_MAY_BE_ADDED = [
+  "docs/AGENTS.md",
+  "src/x/CLAUDE.md",
+  ".mcp.json",
+  ".claude/settings.json",
+  ".claude/new/file",
+];
 
 interface Rule {
   readonly pattern: string;
@@ -29,18 +44,30 @@ function rules(text: string): Rule[] {
 }
 
 /**
- * Whether a pattern covers a path. Only the forms this file needs are understood: `*` (every
- * path), and a path anchored at the root, with or without a trailing slash, which covers that file
- * or everything under that directory. Any other form throws, so a pattern this check cannot read
- * is never passed over in silence.
+ * Whether a pattern covers a file path. CODEOWNERS follows most gitignore rules (GitHub, "About
+ * code owners"). Only wildcard-free forms are understood here, plus `*` (every path):
+ * - a slash at the start or in the middle anchors the pattern at the root, and it covers that file
+ *   or everything under that directory;
+ * - otherwise the name matches at any depth, the root included, and covers a file of that name or
+ *   everything under a directory of that name;
+ * - a trailing slash limits the pattern to directories.
+ * Any other form throws, so a pattern this check cannot read is never passed over in silence.
  */
 function covers(pattern: string, path: string): boolean {
   if (pattern === "*") return true;
-  if (!/^\/[\w.-]+(?:\/[\w.-]+)*\/?$/u.test(pattern)) {
+  if (!/^\/?[\w.-]+(?:\/[\w.-]+)*\/?$/u.test(pattern)) {
     throw new Error(`CODEOWNERS pattern not understood by this test: ${pattern}`);
   }
-  const base = pattern.replace(/^\/|\/$/gu, "");
-  return path === base || path.startsWith(`${base}/`);
+  const directoryOnly = pattern.endsWith("/");
+  const body = pattern.replace(/\/$/u, "");
+  if (body.includes("/")) {
+    const base = body.replace(/^\//u, "");
+    return (!directoryOnly && path === base) || path.startsWith(`${base}/`);
+  }
+  const segments = path.split("/");
+  // A file path's last segment is a file, so a directory-only pattern cannot match it.
+  const candidates = directoryOnly ? segments.slice(0, -1) : segments;
+  return candidates.includes(body);
 }
 
 /** The owners GitHub would use for a path: those of the last pattern that covers it. */
@@ -55,9 +82,13 @@ function filesUnder(dir: string): string[] {
   );
 }
 
-/** The protected paths: each rule file, each file now under a protected directory, and a new one. */
+/** The protected paths: those that exist, a new file in each directory, and those that may be added. */
 function protectedPaths(): string[] {
-  return [...FILES, ...DIRECTORIES.flatMap((dir) => [...filesUnder(dir), `${dir}/new/file`])];
+  return [
+    ...EXISTING_FILES,
+    ...EXISTING_DIRECTORIES.flatMap((dir) => [...filesUnder(dir), `${dir}/new/file`]),
+    ...PATHS_THAT_MAY_BE_ADDED,
+  ];
 }
 
 /** The protected paths that the owner, alone, does not own under the given CODEOWNERS text. */
@@ -71,10 +102,10 @@ function unprotected(text: string): string[] {
 describe(".github/CODEOWNERS", () => {
   const current = readFileSync(join(ROOT, ".github/CODEOWNERS"), "utf8");
 
-  it("names paths that exist", () => {
-    for (const path of [...FILES, ...DIRECTORIES])
+  it("names files and directories that exist", () => {
+    for (const path of [...EXISTING_FILES, ...EXISTING_DIRECTORIES])
       expect(existsSync(join(ROOT, path)), path).toBe(true);
-    for (const dir of DIRECTORIES) expect(filesUnder(dir).length, dir).toBeGreaterThan(0);
+    for (const dir of EXISTING_DIRECTORIES) expect(filesUnder(dir).length, dir).toBeGreaterThan(0);
   });
 
   it("makes the owner the only code owner of every protected path", () => {
@@ -90,20 +121,38 @@ describe(".github/CODEOWNERS", () => {
       `${current}/.github/workflows/ @someone\n`,
       ".github/workflows/release.yml",
     ],
-    ["a later pattern with no owner", `${current}/AGENTS.md\n`, "AGENTS.md"],
+    ["a later pattern with no owner", `${current}/CONTRIBUTING.md\n`, "CONTRIBUTING.md"],
     [
       "a second owner, whose approval would be enough",
-      current.replace("/CLAUDE.md @thatskiff33", "/CLAUDE.md @thatskiff33 @someone"),
-      "CLAUDE.md",
+      current.replace("CLAUDE.md @thatskiff33", "CLAUDE.md @thatskiff33 @someone"),
+      "src/x/CLAUDE.md",
     ],
     ["a later catch-all for another owner", `${current}* @someone\n`, "PUBLISHING.md"],
+    [
+      "a later override of a nested AGENTS.md",
+      `${current}docs/AGENTS.md @someone\n`,
+      "docs/AGENTS.md",
+    ],
+    ["a later directory name at any depth", `${current}x/ @someone\n`, "src/x/CLAUDE.md"],
   ])("would fail on %s", (_name, text, path) => {
     expect(text).not.toBe(current);
     expect(unprotected(text)).toContain(path);
   });
 
+  it("reads each pattern form as GitHub does", () => {
+    expect(covers("AGENTS.md", "AGENTS.md")).toBe(true);
+    expect(covers("AGENTS.md", "docs/AGENTS.md")).toBe(true);
+    expect(covers("/AGENTS.md", "docs/AGENTS.md")).toBe(false);
+    expect(covers("docs/AGENTS.md", "src/docs/AGENTS.md")).toBe(false);
+    expect(covers("/packaging/", "packaging/mcpb/manifest.json")).toBe(true);
+    expect(covers("/packaging/", "src/packaging/x")).toBe(false);
+    expect(covers("/.mcp.json", "plugins/nz-legislation-mcp/.mcp.json")).toBe(false);
+    expect(covers("x/", "x")).toBe(false);
+  });
+
   it("accepts a catch-all for the owner, and refuses a pattern form it cannot read", () => {
     expect(unprotected(`* ${OWNER}\n`)).toEqual([]);
     expect(() => unprotected(`${current}**/logs @someone\n`)).toThrow(/not understood/u);
+    expect(() => unprotected(`${current}*.md @someone\n`)).toThrow(/not understood/u);
   });
 });

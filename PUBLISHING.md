@@ -64,8 +64,9 @@ Before approving, check:
 - That pull request records an independent review that signed off, and the merge decision
   (AGENTS.md, rule 6).
 - CI is green on that commit.
-- You know of every change under `.github/`, `scripts/` and the `Dockerfile` since the last tag
-  (`git diff <last tag> <new tag> -- .github scripts Dockerfile`).
+- You know of every change under `.github/`, `scripts/` and `packaging/`, and to the
+  `Dockerfile`, `package.json` and `pnpm-workspace.yaml`, since the last tag
+  (`git diff <last tag> <new tag> -- .github scripts packaging Dockerfile package.json pnpm-workspace.yaml`).
 
 A job that is not approved does not start, so it publishes nothing. GitHub's documentation says
 a workflow may wait up to 30 days on environment approvals, and that rejecting a job fails the
@@ -102,9 +103,10 @@ rebuild the changelog from the whole history. (This, and the skipped version num
 from reading release-please 17.6.0's code, and were confirmed on 1.0.1: the v1.0.0 tag was
 kept, the next release was 1.0.1, and its changelog listed only the changes since v1.0.0 (#77).)
 
-The steps below that publish by hand (attaching files to a release, publishing the draft,
-deleting package versions) are the owner's, or an agent's only on the owner's instruction in the
-working session for that release (AGENTS.md, rule 6).
+The steps below that change a release or a package by hand (deleting a draft release, attaching
+files to a release, publishing the draft, deleting package versions) are the owner's, or an
+agent's with its own login only on the owner's instruction in its own working session for that
+release, recorded on its issue or pull request (AGENTS.md, rule 6).
 
 Immutable releases are on for this repository (turned on on 19 December 2026, #135). GitHub's
 documentation (read 20 December 2026) says a published immutable release's assets and tag cannot
@@ -144,9 +146,10 @@ Do these in order. Each one is an outward-facing change: the owner makes it, or,
 repository setting, an agent session makes it on the owner's instruction in that session
 (AGENTS.md, rule 6).
 
-Status on 7 November 2026: all seven steps are done (#53, #11), and 1.0.1 is the first published
+Status on 7 November 2026: steps 1 to 7 were done (#53, #11), and 1.0.1 is the first published
 release. The step 4 Publishing access setting is as reported by the owner. Step 2's required
-reviewer and step 8 follow owner decisions of 19 December 2026 (#131, #135).
+reviewer and step 8 follow owner decisions of 19 and 20 December 2026 (#131, #135). Step 8 is
+done when the pull request for #131 has merged and code owner review is turned on for `main`.
 
 1. Release App: release-please and the plugin-pin job write with a dedicated GitHub App, not
    the workflow's own token. Only the App may then create release tags (step 5), and the release
@@ -227,18 +230,23 @@ reviewer and step 8 follow owner decisions of 19 December 2026 (#131, #135).
 7. GitHub Container Registry: after the first image is pushed, set the package's visibility to
    public and link it to this repository. After the 1.0.1 release (7 November 2026 NZ time; 6 November UTC)
    the package was already public and linked to this repository; no change was needed.
-8. Other repository settings (owner decisions of 19 December 2026, #135):
+8. Other repository settings (owner decisions of 19 and 20 December 2026, #135):
    - Immutable releases: on since 19 December 2026. A release published from then on cannot
      have its assets or tag changed (see "If a release fails part-way").
    - Code owner review: the `main` ruleset requires a review from code owners, turned on when
-     the pull request for #131 merged; that pull request narrowed `.github/CODEOWNERS` from every
-     file to the owner for AGENTS.md, CLAUDE.md, CONTRIBUTING.md, PUBLISHING.md, `.github/`,
-     `plugins/` and `.claude-plugin/`. A pull request that changes any of them, the release pull
+     the pull request for #131 merged. That pull request changed `.github/CODEOWNERS` from every
+     file to the owner for any `AGENTS.md` or `CLAUDE.md` wherever it is, and, at the root,
+     CONTRIBUTING.md, PUBLISHING.md, `.github/`, `.claude/`, `.mcp.json`, `.claude-plugin/`,
+     `plugins/` and `packaging/`. A pull request that changes any of them, the release pull
      request included (it changes `plugins/`), cannot merge without the owner's approving
      review. The required number of approving reviews stays 0, so other pull requests need
      none, and an approval is dismissed when a new commit is pushed. GitHub's documentation
-     (read 20 December 2026) does not say how code owner review behaves when that number is 0:
-     confirm it on the first such pull request.
+     (read 20 December 2026) does not say either way how code owner review behaves when that
+     number is 0. Confirm it with a read-only check while a release pull request that changes
+     `plugins/` is open (release pull request #121 was open on 20 December 2026), or in general
+     on the first pull request that touches a code-owned path, before the owner approves it:
+     `gh pr view 121 -R thatskiff33/nz-legislation-mcp --json reviewDecision,mergeStateStatus`
+     (with that pull request's number) should show `REVIEW_REQUIRED` and `BLOCKED`.
    - Dependabot security updates, secret scanning and push protection: on since 19 December 2026.
 
 ## MCP Registry (manual, after npm)
