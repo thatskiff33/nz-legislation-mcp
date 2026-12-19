@@ -96,6 +96,10 @@ jobs:
           exit-code: "1"
           format: sarif
           output: trivy.sarif
+          # No Actions cache, as in the publishing scan below and release.yml's container-scan:
+          # every scan here downloads the vulnerability database fresh, so none depends on what
+          # another run saved.
+          cache: false
       - if: always() && github.event.pull_request.head.repo.full_name == github.repository
         uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
@@ -122,7 +126,8 @@ jobs:
             trivy_sha256: 2f6bb988b553a1bbac6bdd1ce890f5e412439564e17522b88a4541b4f364fc8d
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    # Publishing waits out the "release" environment's 30-minute timer (the cancel window).
+    # Publishing waits on the "release" environment: the owner's approval and a 30-minute timer
+    # (the cancel window).
     environment: release
     permissions:
       contents: read
@@ -169,6 +174,13 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+          # No Actions cache (#136). By default the action restores a cached Trivy directory (the
+          # vulnerability database, the record of how fresh it is, and Trivy's layer cache) that
+          # an earlier job saved, and this job can publish: a job with no publishing rights could
+          # otherwise hand it a database that lets a vulnerable image pass. With the cache off,
+          # nothing is restored or saved and Trivy downloads its database fresh in this job. The
+          # scan fails if that download fails.
+          cache: false
       # Registry login only after the scan, so the scanner never runs with credentials on disk.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

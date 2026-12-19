@@ -21,12 +21,14 @@ run can be cancelled from the Actions page before anything leaves GitHub.
    - `container-scan` (no publishing rights) starts at the same time as `pack`. It builds the
      container image from the release tag for `linux/amd64` and `linux/arm64`, each on its own
      native runner, and scans each with Trivy, using the same Trivy version, checksum check and
-     settings as the scan in the publishing job (a test compares the two). It pushes nothing.
-     It does not use the `release` environment, so it runs before that environment's gates, and
-     its result is on the workflow run page before any publishing job asks to start. npm, the
-     bundle and the container each need it: if either architecture fails to build or fails its
-     scan, none of them starts and nothing is published (#136; added on 19 December 2026 and
-     not yet run in a release).
+     settings as the scan in the publishing job (a test compares the two). Every Trivy scan
+     downloads its vulnerability database in its own job; none restores one from the Actions
+     cache. It pushes nothing to a registry and uploads no artifact. It does not use the
+     `release` environment, so it runs before that environment's gates, and its result is on
+     the workflow run page before any publishing job asks to start. npm, the bundle and the
+     container each need it: if either architecture fails to build or fails its scan, none of
+     them starts and nothing is published (#136; added on 19 December 2026 and not yet run in a
+     release).
    - `bundle-build` (no publishing rights) verifies the tarball against that checksum and builds
      the Claude Desktop bundle from it with the standard `zip` command: no third-party tool runs
      in a release. It cannot change what npm publishes: tampering with the tarball artifact fails
@@ -82,6 +84,12 @@ Each publishing job waits on its own timer, so a cancelled run may have publishe
 already. Use the second case below if npm published, even if another job failed or was
 cancelled.
 
+Where this section says to re-run, use "Re-run failed jobs" on the workflow run, not "Re-run all
+jobs". GitHub re-runs the failed jobs and the jobs that depend on them, with the same commit and
+ref; the jobs that are not re-run keep their outputs, such as the tag and the checksums. "Re-run
+all jobs" would run `release-please` again on the same commit. We expect it then to report no new
+release, so that every later job is skipped, but this has not been tested.
+
 - **Build, bundle or `container-scan` failed, or the run was cancelled before any publishing job
   ran:** nothing was published.
   - If re-running the failed jobs from the workflow run can fix it, do that. That can fix a
@@ -104,10 +112,11 @@ cancelled.
   two). If the release is abandoned, delete the untagged versions from the package's page on
   GitHub.
   - The scan inside a container build can still fail after `container-scan` passed in the same
-    run, for example on a finding that became known during the wait. npm and the bundle may
-    then already be out (the second case above). A re-run repeats the scan. If the finding is
-    real, that version has no image, as happened to 1.0.2 on 10 November 2026 (#99): fix it on
-    `main` and release again.
+    run, for example on a finding added to Trivy's vulnerability database during the wait (the
+    publishing scan downloads the database again after the wait). npm and the bundle may then
+    already be out (the second case above). A re-run repeats the scan. If the finding is real,
+    that version has no image, as happened to 1.0.2 on 10 November 2026 UTC (11 November NZ
+    time; #99): fix it on `main` and release again.
 
 ## One-time setup (before the first release)
 

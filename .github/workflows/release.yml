@@ -5,11 +5,12 @@ name: Release
 # artefact is out (publish-release). The npm tarball is packed in a job that runs no third-party
 # tooling after packing, and its SHA-256 travels to the publishing jobs as a job output, which no
 # later job can change. The Claude Desktop bundle is built from that tarball in a separate job, with
-# the standard zip command (no third-party tool), so it cannot change what npm publishes. Each publishing job waits out
-# the "release" environment's 30-minute timer (the cancel window) and installs nothing. The container is built from
-# the tag source inside BuildKit, which does not expose the job's OIDC token or registry login to
-# build steps. Before any publishing job can start, container-scan builds and scans the image for
-# both architectures with no publishing rights (#136).
+# the standard zip command (no third-party tool), so it cannot change what npm publishes. Each
+# publishing job waits on the "release" environment for the owner's approval and a 30-minute timer
+# (the cancel window), and installs nothing. The container is built from the tag source inside
+# BuildKit, which does not expose the job's OIDC token or registry login to build steps. Before any
+# publishing job can start, container-scan builds and scans the image for both architectures with
+# no publishing rights (#136).
 on:
   push:
     branches: [main]
@@ -25,7 +26,7 @@ jobs:
   release-please:
     # Off until the owner has created the "release" environment (PUBLISHING.md) and set the
     # repository variable RELEASE_ENABLED to true. GitHub would otherwise create a missing
-    # environment on first use with no branch rule or wait timer.
+    # environment on first use with no branch rule, required reviewer or wait timer.
     if: vars.RELEASE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -198,11 +199,12 @@ jobs:
 
   # Build and scan the container image for both architectures before anything is published (#136).
   # npm, bundle and container each need this job, so a failed scan stops the release with nothing
-  # published. (On 10 November 2026, 1.0.2 reached npm while its image failed the scan inside the
-  # container workflow.) It does not use the "release" environment, so it runs before that
-  # environment's gates and its result is on the run page before any publishing job asks to
-  # start. It holds no publishing permission and pushes nothing: each image is only loaded into
-  # its runner's own Docker engine.
+  # published. (On 10 November 2026 UTC, 11 November NZ time, 1.0.2 reached npm while its image
+  # failed the scan inside the container workflow.) It does not use the "release" environment, so
+  # it runs before that environment's gates and its result is on the run page before any
+  # publishing job asks to start. It holds no publishing permission, pushes nothing to a registry
+  # and uploads no artifact: each image is only loaded into its runner's own Docker engine, and
+  # the build action's build record upload is turned off (it still writes its job summary).
   #
   # Its steps are the publishing job's steps (container.yml, build) up to and including the scan,
   # with the same BuildKit image, Trivy version, checksums and scan settings. A test compares the
@@ -231,10 +233,13 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    # The same pins as container.yml (a workflow-level env there, which a job here cannot read).
+    # The same pins as container.yml (a workflow-level env there, which a job here cannot read),
+    # and docker/build-push-action's documented switch for its build record artifact. Nothing
+    # else belongs here: Trivy reads TRIVY_* variables as settings, and a test pins this list.
     env:
       BUILDKIT_IMAGE: moby/buildkit:v0.34.1@sha256:99368f3e46177c6405b9740e4461d91cee004128daeecca78d4ceac50ec1da5c
       TRIVY_VERSION: "0.70.0"
+      DOCKER_BUILD_RECORD_UPLOAD: false
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
@@ -273,6 +278,9 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+          # No Actions cache, as in the publishing scan (container.yml says why): Trivy downloads
+          # its vulnerability database fresh in this job.
+          cache: false
 
   # npm, using trusted publishing (OIDC): no npm token is stored, and provenance is attached.
   # It waits for bundle-build and container-scan, so that a failed bundle or a failed container
