@@ -1,6 +1,7 @@
 // Release pipeline guarantees that must not regress (issue #36). The workflow is read as text:
-// each top-level job is the block from its "  <name>:" line to the next one.
-import { readFileSync } from "node:fs";
+// each top-level job is the block from its "  <name>:" line to the next one. The last block checks
+// what the published package asks npm to install (issue #127).
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getFileInfo } from "prettier";
 import { describe, expect, it } from "vitest";
@@ -252,5 +253,85 @@ describe("release-please configuration", () => {
       ignorePath: join(ROOT, ".prettierignore"),
     });
     expect(info.ignored).toBe(true);
+  });
+});
+
+/** package.json fields, other than `dependencies`, that put packages in front of npm users. */
+const OTHER_KINDS = [
+  "optionalDependencies",
+  "peerDependencies",
+  "bundleDependencies",
+  "bundledDependencies",
+] as const;
+
+describe("runtime dependencies (issue #127)", () => {
+  // npm reads package.json, not pnpm-lock.yaml, when someone installs the published package. An
+  // exact version there is what makes an npm install fetch the direct dependencies that CI tested.
+  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
+    dependencies: Record<string, string>;
+  } & Partial<Record<(typeof OTHER_KINDS)[number], unknown>>;
+
+  /**
+   * The root importer's `dependencies` in pnpm-lock.yaml (lockfile version 9), read as text so
+   * that no YAML parser is needed: name, then `specifier` and `version` on the next two lines.
+   * pnpm writes "(peer@version)" after the version of a package that has peers; that is dropped.
+   */
+  function lockedDependencies(): Record<string, { specifier: string; version: string }> {
+    const lock = readFileSync(join(ROOT, "pnpm-lock.yaml"), "utf8");
+    // From the root importer's "dependencies:" key to the next key at the same depth, or less.
+    const block = /^ {2}\.:\n {4}dependencies:\n((?: {6,}.*\n)*)/mu.exec(lock)?.[1] ?? "";
+    const entries = block.matchAll(
+      /^ {6}'?([^':\n]+)'?:\n {8}specifier: (.+)\n {8}version: (.+)$/gmu,
+    );
+    return Object.fromEntries(
+      [...entries].map((m) => [
+        String(m[1]),
+        { specifier: String(m[2]), version: String(m[3]).replace(/\(.*$/u, "") },
+      ]),
+    );
+  }
+
+  it("are exact versions in package.json: no range, tag, alias or address", () => {
+    const names = Object.keys(pkg.dependencies);
+    expect(names.length).toBeGreaterThan(0);
+    // Three numbers and nothing else. A pre-release is not allowed: none is used, and allowing one
+    // would be a decision to make when the need comes up.
+    for (const name of names) expect(pkg.dependencies[name], name).toMatch(/^\d+\.\d+\.\d+$/u);
+  });
+
+  it("are the versions the lockfile resolves, so npm users get what CI tested", () => {
+    // Same names, and for each one the lockfile's specifier and resolved version are both the
+    // version in package.json. A lockfile these checks cannot read gives no names, and fails.
+    const expected = Object.fromEntries(
+      Object.entries(pkg.dependencies).map(([name, version]) => [
+        name,
+        { specifier: version, version },
+      ]),
+    );
+    expect(lockedDependencies()).toEqual(expected);
+  });
+
+  it("has no other kind of dependency that npm installs or ships for users", () => {
+    // Optional and peer dependencies are installed too, and bundled ones ship inside the tarball;
+    // the checks above do not read any of them.
+    for (const kind of OTHER_KINDS) expect(pkg[kind], kind).toBeUndefined();
+  });
+
+  it("has no pnpm overrides or hooks, so CI, the bundle and the container get the tree npm users get", () => {
+    // An override, a package extension, a patch or a pnpmfile hook changes what pnpm installs (and
+    // so what CI tests, and what the mcpb bundle and the container ship) but not what npm installs
+    // from the published package. pnpm 11 reads these from pnpm-workspace.yaml and a pnpmfile, and
+    // records them in the lockfile (overrides as `overrides:`, a package extension as
+    // `packageExtensionsChecksum:`, a pnpmfile as `pnpmfileChecksum:`); it ignores the "pnpm",
+    // "overrides" and "resolutions" fields of package.json (pnpm 11.27.1, checked on 20 December
+    // 2026). A dev-only one is refused too: none is needed today, and allowing one would mean
+    // telling dev-only from runtime packages here, a decision for when one is needed.
+    expect(readFileSync(join(ROOT, "pnpm-workspace.yaml"), "utf8")).not.toMatch(
+      /^(?:overrides|packageExtensions|patchedDependencies|pnpmfile|globalPnpmfile):/mu,
+    );
+    expect(readFileSync(join(ROOT, "pnpm-lock.yaml"), "utf8")).not.toMatch(
+      /^(?:overrides|packageExtensionsChecksum|patchedDependencies|pnpmfileChecksum):/mu,
+    );
+    expect(readdirSync(ROOT).filter((name) => name.startsWith(".pnpmfile."))).toEqual([]);
   });
 });
