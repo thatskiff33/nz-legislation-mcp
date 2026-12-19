@@ -1,8 +1,9 @@
 # Publishing a release
 
-Releases are prepared automatically. Merging the release pull request is the decision to
-release. The publishing jobs then wait 30 minutes on the `release` environment, so a mistaken
-run can be cancelled from the Actions page before anything leaves GitHub.
+Releases are prepared automatically. Merging the release pull request starts a release but
+publishes nothing: each publishing job waits on the `release` environment until the owner has
+approved it and a 30-minute timer has run (owner decision, 19 December 2026). A waiting run can
+be cancelled, or its approval rejected, from the Actions page before anything leaves GitHub.
 
 ## How a release works
 
@@ -22,11 +23,14 @@ run can be cancelled from the Actions page before anything leaves GitHub.
      the Claude Desktop bundle from it with the standard `zip` command: no third-party tool runs
      in a release. It cannot change what npm publishes: tampering with the tarball artifact fails
      the checksum check and stops the release.
-   - The publishing jobs then wait out the `release` environment's 30-minute timer: npm, the
-     bundle, the two container builds and, once those finish, the container merge (which waits
-     again). Cancelling the workflow run during a wait stops the release before that job
-     publishes. The npm and bundle jobs install nothing, run no project tooling, and
-     verify every file against the job-output checksums before using it:
+   - Five publishing jobs use the `release` environment: `npm` and `bundle` in `release.yml`,
+     and in `container.yml` the two `build` jobs (one for each architecture) and `merge`. Each
+     waits there for the owner's approval and the 30-minute timer, and publishes nothing until
+     both have passed (see "Approving the release run"). `merge` starts only when both builds
+     have finished, so it reaches the gate after the other four. Cancelling the workflow run, or
+     rejecting the approval, while a job waits stops that job before it publishes. The npm and
+     bundle jobs install nothing, run no project tooling, and verify every file against the
+     job-output checksums before using it:
      - npm: publishes the checked tarball with provenance, using trusted publishing (no npm
        token is stored).
      - Claude Desktop bundle: attached to the draft GitHub release with SHA-256 checksums.
@@ -36,13 +40,35 @@ run can be cancelled from the Actions page before anything leaves GitHub.
        multi-architecture image on `ghcr.io/thatskiff33/nz-legislation-mcp` and signs it with
        cosign (keyless). The digests are printed in the job summaries.
 4. `publish-release` publishes the draft GitHub release once npm, the bundle and the container
-   have all succeeded.
+   have all succeeded. It does not use the `release` environment itself.
 5. After npm has the new version, publish to the MCP Registry by hand (see below).
 
 The Claude Code plugin is served straight from this repository, so it updates when `main`
 changes. It runs a pinned `npx -y nz-legislation-mcp@<version>`, so it only works once that
 version is on npm. release-please cannot edit part of a string, so a small job
 (`scripts/sync-release-files.mjs`) updates the pin in each release pull request.
+
+## Approving the release run
+
+Approval is the owner's act, given on the workflow run's page on GitHub. An agent never approves a
+release deployment (AGENTS.md, rule 6). The required reviewer is the owner's account, and
+administrators cannot bypass the environment's rules (settings read on 19 December 2026).
+
+Before approving, check:
+
+- The tag points at the merge commit of the release pull request.
+- That pull request records an independent review that signed off, and the merge decision
+  (AGENTS.md, rule 6).
+- CI is green on that commit.
+
+A job that is not approved does not start, so it publishes nothing. GitHub's documentation says
+a workflow may wait up to 30 days on environment approvals, and that rejecting a job fails the
+workflow (both read 19 December 2026). The tag and the draft release exist by then, so follow
+"If a release fails part-way".
+
+Not yet observed (19 December 2026): no release has run since the required reviewer was added, so
+the order in which GitHub applies the approval and the timer, and whether `merge` asks for a
+second approval, are still to be confirmed on the next release.
 
 ## Known limits
 
@@ -66,12 +92,13 @@ rebuild the changelog from the whole history. (This, and the skipped version num
 from reading release-please 17.6.0's code, and were confirmed on 1.0.1: the v1.0.0 tag was
 kept, the next release was 1.0.1, and its changelog listed only the changes since v1.0.0 (#77).)
 
-Each publishing job waits on its own timer, so a cancelled run may have published some jobs
+The publishing jobs do not all start together (the container `merge` job waits for both builds,
+then on the `release` environment in its turn), so a cancelled run may have published some jobs
 already. Use the second case below if npm published, even if another job failed or was
 cancelled.
 
-- **Build or bundle failed, or the run was cancelled before any publishing job ran:** nothing
-  was published.
+- **Build or bundle failed, or the run was cancelled or its approval rejected before any
+  publishing job ran:** nothing was published.
   - If re-running the failed jobs from the workflow run can fix it, do that.
   - Otherwise, delete only the draft release (`gh release delete <tag>`, without
     `--cleanup-tag`), fix the problem on `main`, and release again. The next release pull
@@ -95,7 +122,8 @@ Do these in order. Each one is an outward-facing change, made by a maintainer or
 owner's approval.
 
 Status on 7 November 2026: all seven steps are done (#53, #11), and 1.0.1 is the first published
-release. The step 4 Publishing access setting is as reported by the owner.
+release. The step 4 Publishing access setting is as reported by the owner. Step 2's required
+reviewer was added on 19 December 2026 (#131).
 
 1. Release App: release-please and the plugin-pin job write with a dedicated GitHub App, not
    the workflow's own token. Only the App may then create release tags (step 5), and the release
@@ -116,11 +144,13 @@ release. The step 4 Publishing access setting is as reported by the owner.
    - The workflow token stays read-only for these jobs, so "Allow GitHub Actions to create and
      approve pull requests" is not needed.
 2. Repository settings, Environments: create `release`, limited to the `main` branch and `v*`
-   tags, with no required reviewers and a 30-minute wait timer (owner decision, 7 November 2026).
+   tags, with the owner's account as the required reviewer (self-review prevention off) and a
+   30-minute wait timer (owner decision, 19 December 2026; from 7 November 2026 until then it
+   had the timer and no required reviewer, by the owner's decision of that date).
    "Allow administrators to bypass configured protection rules" is off (set by the agent on 7
-   November 2026 under the owner's approval for the release settings, so the timer binds
-   everyone). The timer is the cancel window. An agent may merge the release pull request once its CI is
-   green and an independent review has signed off (AGENTS.md).
+   November 2026 under the owner's approval for the release settings, so the rules bind
+   everyone). An agent may merge the release pull request once its CI is green and an
+   independent review has signed off, but never approves the release run (AGENTS.md).
 3. npm: sign in to the account that will own `nz-legislation-mcp` and turn on two-factor
    authentication for authorisation and writes.
 4. npm trusted publisher. npm only accepts one for a package that already exists ("The package
