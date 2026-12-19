@@ -122,6 +122,21 @@ On Claude Code versions before 2.1.275, run
 `/plugin marketplace add thatskiff33/nz-legislation-mcp` and then
 `/plugin install nz-legislation-mcp@nz-legislation-mcp`.
 
+### Pinning a version
+
+The `npx` commands above name no version, so they follow the latest release on npm. To stay on
+one release, write its version after the package name:
+
+```sh
+npx -y nz-legislation-mcp@<version>
+```
+
+Released versions are listed on the
+[GitHub releases](https://github.com/thatskiff33/nz-legislation-mcp/releases) page. The
+trade-off: a pinned client does not receive fixes, security fixes included, until you change the
+number yourself. The Claude Code plugin and the Claude Desktop bundle are already pinned to one
+release each. More in [docs/clients.md](docs/clients.md#pinning-a-version).
+
 ## Remote endpoint (ChatGPT on the web, Claude on the web, Grok)
 
 Clients that cannot start a local program need a remote HTTPS endpoint. The server has a hardened HTTP mode that only admits you, through your own OAuth provider. See [docs/self-hosting.md](docs/self-hosting.md).
