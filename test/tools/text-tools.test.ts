@@ -15,6 +15,10 @@ import { json } from "../api/fake-fetch.js";
 import { bigAct, loadXml } from "../text/xml.js";
 import { cachedDeps, deps, signal, testClock, versionsPage } from "./harness.js";
 
+// The note on every text result, pinned word for word so it cannot change or be dropped unseen (#157).
+const TEXT_SOURCE_NOTE_TEXT =
+  "Text extracted from the official XML on legislation.govt.nz. Formatting is simplified (tables as rows, graphics omitted); check the official version on legislation.govt.nz for the exact layout and any graphics.";
+
 const WORK = "act_public_1976_33";
 const V2014 = `${WORK}_en_2014-01-01`;
 const V2007 = `${WORK}_en_2007-09-18`;
@@ -146,6 +150,7 @@ describe("get_provision_text", () => {
       heading: "Observance of Waitangi Day",
     });
     expect(out.text.startsWith("4 Observance of Waitangi Day")).toBe(true);
+    expect(out.notes[0]).toBe(TEXT_SOURCE_NOTE_TEXT);
     expect(out.notes.join(" ")).toContain("as_at defaulted");
     // Section 4 is shorter than max_chars, so there is no next page.
     expect(out.next_offset).toBeNull();
@@ -421,6 +426,7 @@ describe("compare_versions", () => {
     expect(out.diff).toBe(
       "  2 Act to bind Crown\n- This Act binds the Crown.\n+ This Act shall bind the Crown.",
     );
+    expect(out.notes[0]).toBe(TEXT_SOURCE_NOTE_TEXT);
   });
 
   it("resolves dates and reports when both resolve to the same version", async () => {
