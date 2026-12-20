@@ -1,9 +1,9 @@
 // Helpers for tests that read GitHub Actions workflow files as text.
 
 /**
- * Every line of every `run:` step (the one-line form and each line of a block: `run: |`, or any
- * other block scalar such as `|-` or `>`), with its 1-based line number, so tests can check what
- * shell code a workflow runs.
+ * Every line of every `run:` step (the one-line form with any continuation lines, and each line of
+ * a block: `run: |`, or any other block scalar such as `|-` or `>`), with its 1-based line number,
+ * so tests can check what shell code a workflow runs.
  */
 export function runLines(workflow: string): { readonly line: number; readonly text: string }[] {
   const lines = workflow.split("\n");
@@ -12,8 +12,9 @@ export function runLines(workflow: string): { readonly line: number; readonly te
     const run = /^(\s+)(?:- )?run: (.*)$/u.exec(line);
     if (run === null) return;
     found.push({ line: i + 1, text: run[2] ?? "" });
-    if (!/^[|>][-+0-9]*(?: +#.*)?$/u.test(run[2] ?? "")) return;
-    // The block body is every following line indented deeper than the "run:" key.
+    // Every following line indented deeper than the "run:" key is part of the command: a block
+    // scalar's body, or the continuation lines of a one-line (plain or quoted) value, which YAML
+    // folds into it ("run: a" then "  || true" on the next line is "a || true").
     const keyIndent = (run[1] ?? "").length + (line.trimStart().startsWith("- ") ? 2 : 0);
     for (let j = i + 1; j < lines.length; j += 1) {
       const body = lines[j] ?? "";
