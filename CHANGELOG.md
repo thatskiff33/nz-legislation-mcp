@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0](https://github.com/thatskiff33/nz-legislation-mcp/compare/v1.1.1...v1.2.0) (2026-12-20)
+
+
+### Features
+
+* add get_definition for every definition of a term ([#184](https://github.com/thatskiff33/nz-legislation-mcp/issues/184)) ([87592bb](https://github.com/thatskiff33/nz-legislation-mcp/commit/87592bbbf2fcb425777eeedf9c3774aa7e0d9d86))
+
+
+### Bug Fixes
+
+* say get_legislation returns details and links, not the text ([#179](https://github.com/thatskiff33/nz-legislation-mcp/issues/179)) ([5a95fba](https://github.com/thatskiff33/nz-legislation-mcp/commit/5a95fba78647347ac4b394dcda6408fd0af14e81))
+
 ## [1.1.1](https://github.com/thatskiff33/nz-legislation-mcp/compare/v1.1.0...v1.1.1) (2026-12-20)
 
 
