@@ -24,12 +24,14 @@ plan could not confirm is marked "to confirm".
 A release is bad if it leaks a key, behaves harmfully, or was not built from reviewed code on
 `main`. Work through these in order. Skip a step only if it cannot apply.
 
-1. **Stop publishing.** If the release run is still waiting on the `release` environment, the
-   owner rejects the approval or cancels the run from the Actions page (PUBLISHING.md). A job
-   that is not approved publishes nothing. Then the owner sets the repository variable
-   `RELEASE_ENABLED` to anything other than `true`: every job in `release.yml` depends on the
-   `release-please` job, which runs only when it is `true`, so no new release starts. Set it back
-   once the fix is ready.
+1. **Stop publishing.** If the release run is still waiting on the `release` environment, the owner
+   rejects the approval or cancels the run from the Actions page (PUBLISHING.md). A job that is not
+   approved publishes nothing. Each release asks for two approvals. The second, for the container
+   `merge` job, comes when npm may already have published and the signatures may already be in the
+   public logs, and can still be rejected then (PUBLISHING.md, "Two approvals"). Then the owner sets
+   the repository variable `RELEASE_ENABLED` to anything other than `true`: every job in
+   `release.yml` depends on the `release-please` job, which runs only when it is `true`, so no new
+   release starts. Set it back once the fix is ready.
 2. **Record it.** An agent or the owner opens an issue labelled `security` with what is known
    and public. Details that are not yet public stay in a draft security advisory (step 6), not
    in the issue (SECURITY.md). If a write account may be compromised, remove it first
