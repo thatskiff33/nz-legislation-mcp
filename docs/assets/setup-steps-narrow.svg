@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="412" viewBox="0 0 400 412" role="img" aria-labelledby="stepsn-title stepsn-desc">
+  <title id="stepsn-title">Set up in three steps</title>
+  <desc id="stepsn-desc">Step 1, get a key: email PCO. Step 2, install the file: download the .mcpb file and open it in Claude Desktop. Step 3, ask a question in everyday words.</desc>
+  <!-- The portrait version of setup-steps.svg, for narrow screens. Same colours, on an opaque panel. -->
+  <defs>
+    <linearGradient id="stepsn-panel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#13203b"/>
+      <stop offset="1" stop-color="#1c2c4f"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="398" height="410" rx="18" fill="url(#stepsn-panel)" stroke="#34466e" stroke-width="2"/>
+
+  <!-- Three cards, stacked. -->
+  <g fill="#1f3157" stroke="#34466e" stroke-width="2">
+    <rect x="16" y="16" width="368" height="116" rx="12"/>
+    <rect x="16" y="148" width="368" height="116" rx="12"/>
+    <rect x="16" y="280" width="368" height="116" rx="12"/>
+  </g>
+
+  <!-- Step numbers. -->
+  <g fill="#d4ae5c">
+    <circle cx="42" cy="42" r="15"/>
+    <circle cx="42" cy="174" r="15"/>
+    <circle cx="42" cy="306" r="15"/>
+  </g>
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="700" fill="#13203b" text-anchor="middle">
+    <text x="42" y="48">1</text>
+    <text x="42" y="180">2</text>
+    <text x="42" y="312">3</text>
+  </g>
+
+  <!-- Pictograms: an envelope with a key, a file with a download arrow, and a speech bubble with a question mark. -->
+  <g fill="none" stroke="#d4ae5c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="66" y="58" width="50" height="34" rx="4"/>
+    <path d="M68 61l23 17 23-17"/>
+    <circle cx="110" cy="94" r="6" fill="#1f3157"/>
+    <path d="M116 94h14M124 94v5M129 94v4"/>
+
+    <path d="M80 186h20l12 12v34a4 4 0 0 1-4 4H80a4 4 0 0 1-4-4v-42a4 4 0 0 1 4-4z"/>
+    <path d="M100 186v8a4 4 0 0 0 4 4h8"/>
+    <path d="M94 204v22M86 218l8 8 8-8"/>
+
+    <path d="M74 316h40a7 7 0 0 1 7 7v26a7 7 0 0 1-7 7H88l-11 10v-10h-3a7 7 0 0 1-7-7v-26a7 7 0 0 1 7-7z"/>
+  </g>
+  <text x="94" y="347" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#d4ae5c">?</text>
+
+  <!-- Card text. -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+    <g font-size="21" font-weight="700" fill="#f7f1e3">
+      <text x="140" y="64">Get a key</text>
+      <text x="140" y="194">Install the file</text>
+      <text x="140" y="328">Ask a question</text>
+    </g>
+    <g font-size="16" fill="#ddd6c4">
+      <text x="140" y="92">Email PCO</text>
+      <text x="140" y="222">Download the .mcpb file,</text>
+      <text x="140" y="244">open it in Claude Desktop</text>
+      <text x="140" y="356">In everyday words</text>
+    </g>
+  </g>
+</svg>
