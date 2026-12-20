@@ -150,8 +150,10 @@ describe("the 14-day wait on new package versions (pnpm-workspace.yaml)", () => 
     ];
     expect(files.length).toBeGreaterThan(5);
     for (const file of files) expect(read(file), file).not.toMatch(/\b(?:pnpm|npm)_config_/iu);
-    // An .npmrc can set the same in its own syntax (minimum-release-age=0), so there is none,
-    // anywhere in the repository (dependency and build folders aside).
+    // pnpm 11.27.1 did not read minimum-release-age or trust-lockfile from a project .npmrc
+    // (tested 20 December 2026), but npm, which CI also runs (npx in scripts/check-mcpb.sh, npm
+    // publish --dry-run), reads its settings from one. So there is none, anywhere in the
+    // repository (dependency and build folders aside).
     const ignored = new Set([".git", "node_modules", "dist", "coverage", ".e2e-dist"]);
     const found: string[] = [];
     const walk = (dir: string): void => {
