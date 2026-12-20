@@ -120,7 +120,7 @@ function definesLater(raw: string, chain: Chain): boolean {
 }
 
 /** `text` with everything inside parentheses blanked out, so its length is unchanged. */
-function outsideParentheses(text: string): string {
+export function outsideParentheses(text: string): string {
   let depth = 0;
   let out = "";
   for (const char of text) {

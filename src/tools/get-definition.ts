@@ -10,7 +10,7 @@ import { z } from "zod";
 import { cacheLifetimes, FetchTracker, nextMark } from "../api/cache.js";
 import { ApiError, apiErrors } from "../api/errors.js";
 import { DefinedTermSchema } from "../domain/schemas.js";
-import { normaliseTerm } from "../text/definitions.js";
+import { normaliseTerm, outsideParentheses } from "../text/definitions.js";
 import { readDefinitions, type DefinitionEntry, type MatchedEntry } from "../text/document.js";
 import { safeCut } from "../text/slice.js";
 import {
@@ -116,10 +116,31 @@ function keep(deps: ToolDeps, key: string, started: number, index: DefinitionInd
 /** The text cache key of a version's definitions (rendered provisions start with a version_id). */
 const indexKey = (versionId: string): string => JSON.stringify(["definitions", versionId]);
 
-/** The items of a list in opening words ("a, b, and c"), in matching form; none if no list. */
-function listItems(words: string): string[] {
-  const items = words.split(/,\s*(?:(?:and|or)\s+)?/u).map(normaliseTerm);
-  return items.length > 1 ? items.filter((item) => item !== "") : [];
+/** The items of a list ("a, b, and c"), in matching form; none if there is only one. */
+function listItems(items: readonly string[]): string[] {
+  const keys = items.map((item) => normaliseTerm(item.replace(/^\s*(?:and|or)\s+/u, "")));
+  return keys.length > 1 ? keys.filter((key) => key !== "") : [];
+}
+
+/** The items of a headword that is a list ("associated, associated person, person associated"). */
+const headwordItems = (headword: string): string[] => listItems(headword.split(","));
+
+/**
+ * The items of a qualifier that is a list ("in relation to land, interest in land, and similar
+ * terms"): split at commas outside parentheses, and only up to "the definition(s) of", after
+ * which the terms are references, not further terms defined here.
+ */
+function qualifierItems(qualifier: string): string[] {
+  const blanked = outsideParentheses(qualifier);
+  const items: string[] = [];
+  let start = 0;
+  for (const comma of blanked.matchAll(/,/gu)) {
+    items.push(qualifier.slice(start, comma.index));
+    start = comma.index + 1;
+  }
+  items.push(qualifier.slice(start));
+  const reference = items.findIndex((item) => /\bdefinitions? of\b/u.test(item));
+  return listItems(reference === -1 ? items : items.slice(0, reference));
 }
 
 /** An index of what one read of the XML found. */
@@ -127,7 +148,7 @@ function indexOf(title: string, definitions: readonly DefinitionEntry[]): Defini
   const entries = definitions.map((d) => ({
     definition: d,
     keys: d.headwords.map(normaliseTerm),
-    listed: [...d.headwords, d.qualifier ?? ""].flatMap(listItems),
+    listed: [...d.headwords.flatMap(headwordItems), ...qualifierItems(d.qualifier ?? "")],
   }));
   // Text, headwords, qualifier and pointer words, listed items, plus a little per entry.
   const weight = entries.reduce(

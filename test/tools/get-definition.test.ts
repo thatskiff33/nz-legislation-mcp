@@ -193,6 +193,34 @@ describe("get_definition", () => {
     expect(own).toMatchObject({ total_matches: 1, suggestions: [] });
   });
 
+  it("does not name a paragraph that only mentions the term, after the definitions of", async () => {
+    // "civil union partner" and "spouse" (DLM1520886, DLM1522700) mention full-time earner in
+    // "the definitions of entitlement period, full-time earner, and separated person"; "right"
+    // (DLM1522525) mentions hire purchase agreement inside parentheses.
+    const d = itaDeps(3, REVIEW_XML);
+    for (const term of ["full-time earner", "hire purchase agreement", "separated person"]) {
+      const out = await getDefinition.run({ version_id: ITA, term }, d, signal);
+      expect(out.notes.some((n) => n.includes("is listed with other terms"))).toBe(false);
+      expect(out.suggestions).not.toContain("right");
+    }
+  });
+
+  it("names neither a paragraph whose headword is the term, nor a one-item qualifier", async () => {
+    const xml = `<act><body>${[
+      // The term is this paragraph's headword, and also in its list.
+      `<def-para id="DLM900001"><para><text><def-term>alpha</def-term>, alpha, beta, means x</text></para></def-para>`,
+      // A qualifier that is the term alone, not a list.
+      `<def-para id="DLM900002"><para><text><def-term>gamma</def-term>, alpha, means y</text></para></def-para>`,
+    ].join("")}</body></act>`;
+    const out = await getDefinition.run(
+      { version_id: ITA, term: "alpha" },
+      itaDeps(1, xml),
+      signal,
+    );
+    expect(out).toMatchObject({ total_matches: 1, suggestions: [] });
+    expect(out.notes.some((n) => n.includes("is listed with other terms"))).toBe(false);
+  });
+
   it("lists more than 10 paragraphs that list the term, then says there are more", async () => {
     const paras = Array.from(
       { length: 11 },
