@@ -74,7 +74,7 @@ Before approving, check:
 - The run is the `Release` workflow on `main` for the release pull request's merge commit, and
   the waiting jobs are the publishing jobs named in step 3.
 - The tag points at that merge commit.
-- That pull request records an independent review that signed off, and the merge decision
+- That pull request records an independent review that signed off, the owner's approval of its final commit, and the merge decision
   (AGENTS.md, rule 6).
 - CI is green on that commit.
 - You know of every change under `.github/`, `scripts/` and `packaging/`, and to the
@@ -271,19 +271,23 @@ done when the pull request for #131 has merged and code owner review is turned o
      request included (it changes `plugins/`), cannot merge without the owner's approving
      review. Until 20 December 2026 the required number of approving reviews was 0, so other
      pull requests needed none (see the next item). An approval is dismissed when a new commit
-     is pushed. GitHub's documentation
-     (read 20 December 2026) does not say either way how code owner review behaves when that
-     number is 0. Confirm it with a read-only check while a release pull request that changes
-     `plugins/` is open (release pull request #121 was open on 20 December 2026), or in general
-     on the first pull request that touches a code-owned path, before the owner approves it:
-     `gh pr view 121 -R thatskiff33/nz-legislation-mcp --json reviewDecision,mergeStateStatus`
-     (with that pull request's number) should show `REVIEW_REQUIRED` and `BLOCKED`.
+     is pushed. GitHub's documentation (read 20 December 2026) did not say either way how code
+     owner review behaves when that number is 0. On release pull request #121, on 20 December
+     2026, with 0 approvals required, `reviewDecision` was empty and the merge state was
+     `BLOCKED` until the owner's code owner review. Now that 1 approval is required,
+     `gh pr view <number> -R thatskiff33/nz-legislation-mcp --json reviewDecision,mergeStateStatus`
+     should show `REVIEW_REQUIRED` and `BLOCKED` on an open pull request until the owner
+     approves it.
    - Approval of every pull request: since 20 December 2026 the `main` ruleset (`protect-main`)
      requires 1 approving review on every pull request, approval of the most recent push by
      someone other than the pusher, and resolved review threads. Its 8 required status checks
      are strict, so a branch must be up to date with `main` before it merges. The owner approves
      every pull request, release-please and Dependabot pull requests included (owner decision,
      20 December 2026, #135; AGENTS.md, rule 6). The ruleset was changed and read back that day.
+     The ruleset's default extra approval for unattributed Copilot pull requests is on; this
+     repository does not use Copilot's cloud agent.
+   - `.github/CODEOWNERS` names the owner for every path (a catch-all above the listed paths), so
+     the code owner review is the owner's on every pull request.
    - Dependabot security updates, secret scanning and push protection: on since 19 December 2026.
 
 ## MCP Registry (manual, after npm)
