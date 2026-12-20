@@ -98,9 +98,11 @@ export async function serveHttp(io: HttpIo): Promise<number | undefined> {
   // Tests read it from this line, so keep the message and field names stable.
   const { port } = server.address() as AddressInfo;
   const publicUrl = new URL(config.resourceUrl);
-  if (publicUrl.port === "0") publicUrl.port = String(port);
+  if (config.port === 0 && publicUrl.port === "0") publicUrl.port = String(port);
+  // An IPv6 host needs brackets in a URL (http://[::1]:8080/mcp).
+  const host = config.host.includes(":") ? `[${config.host}]` : config.host;
   logger.info("listening", {
-    address: `http://${config.host}:${String(port)}${MCP_PATH}`,
+    address: `http://${host}:${String(port)}${MCP_PATH}`,
     publicUrl: publicUrl.href,
     oauth: auth !== undefined,
   });
