@@ -133,8 +133,8 @@ Everything from here on is for people who use a command line, run their own serv
 detail. Each section starts with a one-line summary. Open "Show detail" for the rest.
 
 The server works with Claude, ChatGPT and Codex, Cursor, Grok and other MCP (Model Context
-Protocol) clients. This README describes release 1.1.0. Response caching and provision IDs are new
-in that release (see [CHANGELOG.md](CHANGELOG.md)), and earlier releases do not have them.
+Protocol) clients. This README describes release 1.1.1. Response caching and provision IDs are new
+in 1.1.0 (see [CHANGELOG.md](CHANGELOG.md)), and earlier releases do not have them.
 
 ### Installation
 
