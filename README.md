@@ -7,7 +7,7 @@
   <a href="https://github.com/thatskiff33/nz-legislation-mcp/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/thatskiff33/nz-legislation-mcp/actions/workflows/ci.yml/badge.svg?branch=main" height="20" alt="CI status on main"></a>
   <a href="https://github.com/thatskiff33/nz-legislation-mcp/blob/main/LICENSE"><img src="https://img.shields.io/github/license/thatskiff33/nz-legislation-mcp" height="20" alt="Licence: Apache-2.0"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/thatskiff33/nz-legislation-mcp"><img src="https://api.securityscorecards.dev/projects/github.com/thatskiff33/nz-legislation-mcp/badge" height="20" alt="OpenSSF Scorecard"></a>
-  <a href="https://www.bestpractices.dev/projects/18414"><img src="https://www.bestpractices.dev/projects/18414/badge" height="20" alt="OpenSSF Best Practices: passing"></a>
+  <a href="https://www.bestpractices.dev/projects/18414"><img src="https://www.bestpractices.dev/projects/18414/badge" height="20" alt="OpenSSF Best Practices badge"></a>
   <a href="https://github.com/thatskiff33/nz-legislation-mcp/blob/main/package.json"><img src="https://img.shields.io/node/v/nz-legislation-mcp" height="20" alt="Node.js version required"></a>
   <a href="#image-verification"><img src="https://img.shields.io/badge/container-signed%20with%20Sigstore-blue" height="20" alt="Container image signed with Sigstore"></a>
 </p>
@@ -81,19 +81,19 @@ release, download the file from that release and open it in the same way.
     <th>Where to start</th>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/desktop.svg" width="32" height="32" align="left" alt="">Claude Desktop</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/desktop.svg" width="32" height="32" align="absmiddle" alt=""> Claude Desktop</td>
     <td>The steps above</td>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/terminal.svg" width="32" height="32" align="left" alt="">Claude Code</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/terminal.svg" width="32" height="32" align="absmiddle" alt=""> Claude Code</td>
     <td><a href="#quick-start">Quick start</a>, or the <a href="#claude-plugin">Claude plugin</a></td>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/apps.svg" width="32" height="32" align="left" alt="">The ChatGPT desktop app, Codex CLI, Cursor, VS Code, Gemini CLI</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/apps.svg" width="32" height="32" align="absmiddle" alt=""> The ChatGPT desktop app, Codex CLI, Cursor, VS Code, Gemini CLI</td>
     <td><a href="docs/clients.md">docs/clients.md</a></td>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/server.svg" width="32" height="32" align="left" alt="">ChatGPT on the web, Claude on the web or mobile, Grok (the xAI API)</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/server.svg" width="32" height="32" align="absmiddle" alt=""> ChatGPT on the web, Claude on the web or mobile, Grok (the xAI API)</td>
     <td>A self-hosted endpoint: <a href="docs/self-hosting.md">docs/self-hosting.md</a></td>
   </tr>
 </table>

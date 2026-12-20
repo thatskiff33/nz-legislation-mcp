@@ -76,7 +76,7 @@
 
   <!-- The return path, along the left-hand side: into your AI assistant, then on to you. -->
   <g fill="none" stroke="#d4ae5c" stroke-width="2.5" stroke-dasharray="7 5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M52 570H30V186h12M52 458H30"/>
+    <path d="M52 290H30V186h12"/>
     <path d="M52 162H30V58h12"/>
   </g>
   <g fill="#d4ae5c">

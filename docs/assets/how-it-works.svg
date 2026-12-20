@@ -79,7 +79,7 @@
 
   <!-- The return path: text and links come back into your AI assistant, which answers you. -->
   <g fill="none" stroke="#d4ae5c" stroke-width="2.5" stroke-dasharray="8 6" stroke-linecap="round">
-    <path d="M892 304v32H400v-26"/>
+    <path d="M620 304v32H400v-26"/>
     <path d="M344 304v32H124v-26"/>
   </g>
   <g fill="#d4ae5c">
