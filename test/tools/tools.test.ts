@@ -133,10 +133,30 @@ describe("get_legislation", () => {
     expect(out.links.pdf).toBe("https://www.agency.example/code.pdf");
     expect(out.notes.join(" ")).toContain("pilot service");
     // The text tools cannot read a provisional ID, so the note points to the links instead.
-    expect(out.notes).toContain(
-      "This result is metadata and links, not the text. The text tools cannot read this record; use its links.",
+    expect(out.notes[1]).toBe(
+      "This result is metadata and any links, not the text. The text tools cannot read this record; open its links, if it has any.",
     );
     expect(out.notes.join(" ")).not.toContain("get_provision_text");
+  });
+
+  it("says a provisional record with no formats has no text here, and has no links", async () => {
+    const id = "secondary-legislation_agency-drafted_2026_~346218_en_2026-10-20";
+    const { deps: d } = deps([
+      json({
+        work_id: "secondary-legislation_agency-drafted_2026_~346218",
+        version_id: id,
+        title: "Example Notice 2026",
+        publisher: "Agency",
+        legislation_type: "secondary_legislation",
+        formats: [],
+      }),
+    ]);
+    const out = await getLegislation.run({ version_id: id }, d, signal);
+    expect(getLegislation.outputSchema.parse(out)).toEqual(out);
+    expect(out.links).toEqual({});
+    expect(out.notes).toContain(
+      "This result is metadata and any links, not the text. The text tools cannot read this record; open its links, if it has any.",
+    );
   });
 
   it("defaults as_at to today in NZ and reports newer (future) versions", async () => {
@@ -150,6 +170,10 @@ describe("get_legislation", () => {
       is_latest_version: false,
       newer_versions_exist: true,
     });
+    expect(out.notes.slice(0, 2)).toEqual([
+      "Unofficial tool. The official version is on legislation.govt.nz.",
+      "This result is metadata and links, not the text. Read the wording with get_table_of_contents and get_provision_text.",
+    ]);
     expect(out.notes.join(" ")).toContain("as_at defaulted to today");
     expect(out.notes.join(" ")).toContain("Newer versions exist");
   });
@@ -166,7 +190,7 @@ describe("get_legislation", () => {
 
   it("says it does not return the text, in its description", () => {
     expect(getLegislation.description).toContain(
-      "Get metadata and links for one version of a piece of NZ legislation. It does not return the text: get_table_of_contents gives the structure and get_provision_text the wording.",
+      "Get metadata and links for one version of a piece of NZ legislation. It does not return the text: get_table_of_contents gives the structure and get_provision_text the wording (not for agency-published records).",
     );
   });
 

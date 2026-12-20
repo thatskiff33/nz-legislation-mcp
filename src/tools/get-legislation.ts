@@ -52,7 +52,7 @@ type Output = z.output<typeof OutputSchema>;
  */
 function textNote(versionId: string): string {
   return isProvisional(versionId)
-    ? "This result is metadata and links, not the text. The text tools cannot read this record; use its links."
+    ? "This result is metadata and any links, not the text. The text tools cannot read this record; open its links, if it has any."
     : "This result is metadata and links, not the text. Read the wording with get_table_of_contents and get_provision_text.";
 }
 
@@ -111,7 +111,7 @@ export const getLegislation = defineTool({
   title: "Get a version of NZ legislation",
   description: [
     "Get metadata and links for one version of a piece of NZ legislation.",
-    "It does not return the text: get_table_of_contents gives the structure and get_provision_text the wording.",
+    "It does not return the text: get_table_of_contents gives the structure and get_provision_text the wording (not for agency-published records).",
     "Pass work_id (from search_legislation) for the version as at a date (as_at, default today in New Zealand), or pass a specific version_id.",
     "A version dated D shows the law as at D; amendments made later with retrospective effect are not included, so check newer versions for past tax years.",
     "For bills, versions are parliamentary stages, not law in force.",
