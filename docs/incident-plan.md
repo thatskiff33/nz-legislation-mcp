@@ -38,8 +38,8 @@ A release is bad if it leaks a key, behaves harmfully, or was not built from rev
    version:
 
    ```sh
-   bad=1.1.1 good=1.1.0  # set these first
-   npm deprecate "nz-legislation-mcp@$bad" "Do not use: see the security advisory. Use $good."
+   bad= good=  # fill in both before running
+   npm deprecate "nz-legislation-mcp@${bad:?}" "Do not use: see the security advisory. Use ${good:?}."
    ```
 
    npm's documentation says only a package owner can deprecate, that a range works as well as a
@@ -49,8 +49,8 @@ A release is bad if it leaks a key, behaves harmfully, or was not built from rev
    gets, back to the last good version:
 
    ```sh
-   bad=1.1.1 good=1.1.0  # set these first
-   npm dist-tag add "nz-legislation-mcp@$good" latest
+   good=  # fill in before running
+   npm dist-tag add "nz-legislation-mcp@${good:?}" latest
    ```
 
    Unpublishing is limited by npm's
@@ -66,9 +66,9 @@ A release is bad if it leaks a key, behaves harmfully, or was not built from rev
       confirm). Use a short-lived token and delete it afterwards.
 
       ```sh
-      bad=1.1.1 good=1.1.0 good_digest=sha256:…  # set these first
+      good_digest=  # sha256:… of the last good release
       docker buildx imagetools create -t ghcr.io/thatskiff33/nz-legislation-mcp:latest \
-        "ghcr.io/thatskiff33/nz-legislation-mcp@$good_digest"
+        "ghcr.io/thatskiff33/nz-legislation-mcp@${good_digest:?}"
       ```
 
       The digest must stay the same, because the signature is on it. A dry run
@@ -77,7 +77,7 @@ A release is bad if it leaks a key, behaves harmfully, or was not built from rev
       `cosign verify` passes ([docs/verify.md](verify.md)).
 
    2. Record the bad index digest on the issue first
-      (`docker buildx imagetools inspect "ghcr.io/thatskiff33/nz-legislation-mcp:$bad"`). Then
+      (`docker buildx imagetools inspect "ghcr.io/thatskiff33/nz-legislation-mcp:${bad:?}"`). Then
       delete the bad version: on the package's page, "View and manage all versions", then
       "Delete version". That its tags go with it is to confirm. GitHub's documentation says this
       needs admin access to the package, that a public version with more than 5,000 downloads
@@ -179,9 +179,17 @@ read-only checks, confirms that nothing else was changed:
 - npm: `npm view nz-legislation-mcp versions dist-tags` lists only real releases with the
   expected `latest`, `npm audit signatures` passes for the current version
   ([docs/verify.md](verify.md)), and the package's Publishing access is still "Require
-  two-factor authentication and disallow bypass 2fa tokens (recommended)".
-- Workflow runs: no unexplained runs on branches other than `main` since the incident began
-  (`gh run list -R thatskiff33/nz-legislation-mcp --limit 200 --json headBranch,workflowName,event,createdAt`).
+  two-factor authentication and disallow bypass 2fa tokens (recommended)" (PUBLISHING.md, step 4).
+- Workflow runs: no unexplained runs on branches other than `main` since the incident began.
+  Keep pull request runs in the review: a pull request from a branch in this repository runs
+  with the token permissions its workflow file sets, and only a fork's pull request is held to
+  read-only ([docs/threat-model.md](threat-model.md)).
+
+  ```sh
+  since=  # date the incident began, YYYY-MM-DD
+  gh run list -R thatskiff33/nz-legislation-mcp --created ">=${since:?}" --limit 1000 --json headBranch,workflowName,event,createdAt
+  ```
+
 - Draft releases: none that the release workflow did not make
   (`gh release list -R thatskiff33/nz-legislation-mcp`).
 - Container: start `scheduled-security.yml` by hand from the Actions page. It checks that every
