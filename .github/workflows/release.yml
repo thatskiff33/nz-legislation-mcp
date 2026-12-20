@@ -451,9 +451,11 @@ jobs:
           mv assets/nz-legislation-mcp.mcpb.sigstore.json assets/SHA256SUMS.sigstore.json signatures/
           cp -- "$PROVENANCE" signatures/nz-legislation-mcp.intoto.jsonl
           cd signatures
-          echo "mcpb_sigstore_sha256=$(sha256sum -- nz-legislation-mcp.mcpb.sigstore.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "sums_sigstore_sha256=$(sha256sum -- SHA256SUMS.sigstore.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "intoto_sha256=$(sha256sum -- nz-legislation-mcp.intoto.jsonl | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          {
+            echo "mcpb_sigstore_sha256=$(sha256sum -- nz-legislation-mcp.mcpb.sigstore.json | cut -d' ' -f1)"
+            echo "sums_sigstore_sha256=$(sha256sum -- SHA256SUMS.sigstore.json | cut -d' ' -f1)"
+            echo "intoto_sha256=$(sha256sum -- nz-legislation-mcp.intoto.jsonl | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
           sha256sum -- * >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
