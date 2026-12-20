@@ -82,6 +82,37 @@ interface SharedBuild {
  */
 const builds = new WeakMap<ToolDeps["xml"], Map<string, SharedBuild>>();
 
+/**
+ * When each kept copy was last dropped by a refresh, per text cache, in the order of events. A
+ * build that started before the drop does not store its older read afterwards. An entry is
+ * removed once a newer read is stored, so there is at most one per version dropped and not yet
+ * stored again.
+ */
+const drops = new WeakMap<object, Map<string, number>>();
+
+/** Drops the kept copy, and records when. */
+function dropKept(cache: ToolDeps["textCache"], key: string): void {
+  if (cache === undefined) return;
+  cache.delete(key);
+  const marks = drops.get(cache) ?? new Map<string, number>();
+  drops.set(cache, marks);
+  marks.set(key, nextMark());
+}
+
+/**
+ * Stores a build's read unless a copy was stored, or dropped, after the build started: either is
+ * newer than this read.
+ */
+function keep(deps: ToolDeps, key: string, started: number, index: DefinitionIndex): void {
+  const cache = deps.textCache;
+  if (cache === undefined || cache.read(key, started) !== undefined) return;
+  const marks = drops.get(cache);
+  if ((marks?.get(key) ?? 0) > started) return;
+  marks?.delete(key);
+  const { textMs } = deps.cacheLifetimes ?? cacheLifetimes();
+  cache.set(key, index, textMs);
+}
+
 /** The text cache key of a version's definitions (rendered provisions start with a version_id). */
 const indexKey = (versionId: string): string => JSON.stringify(["definitions", versionId]);
 
@@ -98,14 +129,15 @@ function indexOf(title: string, definitions: readonly DefinitionEntry[]): Defini
     keys: d.headwords.map(normaliseTerm),
     listed: [...d.headwords, d.qualifier ?? ""].flatMap(listItems),
   }));
-  // Text, headwords, qualifier and pointer words, plus a little per entry.
-  const weight = definitions.reduce(
-    (sum, d) =>
+  // Text, headwords, qualifier and pointer words, listed items, plus a little per entry.
+  const weight = entries.reduce(
+    (sum, { definition: d, listed }) =>
       sum +
       d.text.length +
       d.headwords.join("").length +
       (d.qualifier?.length ?? 0) +
       (d.pointer?.words.length ?? 0) +
+      listed.join("").length +
       256,
     title.length,
   );
@@ -144,18 +176,15 @@ function build(
     try {
       const doc = await readDefinitions(deps.xml(versionId, controller.signal));
       const index = indexOf(doc.title, doc.definitions);
-      // A copy stored after this build started (by a refresh that finished first) is newer, so it
-      // is kept.
-      if (!doc.incomplete && deps.textCache?.read(key, started) === undefined) {
-        const { textMs } = deps.cacheLifetimes ?? cacheLifetimes();
-        deps.textCache?.set(key, index, textMs);
+      if (!doc.incomplete) {
+        keep(deps, key, started, index);
       } else if (refresh) {
-        deps.textCache?.delete(key);
+        dropKept(deps.textCache, key);
       }
       return { index, incomplete: doc.incomplete, fetchedAt: deps.now(), mark: nextMark() };
     } catch (error) {
       if (refresh && error instanceof ApiError && error.kind === "not_found") {
-        deps.textCache?.delete(key);
+        dropKept(deps.textCache, key);
       }
       throw error;
     }
@@ -428,7 +457,10 @@ export const getDefinition = defineTool({
     const listedIn = index.entries
       .filter((e) => !e.keys.includes(wanted) && e.listed.includes(wanted))
       .map((e) => e.definition);
-    const prefixed = found.length === 0 ? suggestionsFor(index, wanted) : [];
+    const prefixed = (found.length === 0 ? suggestionsFor(index, wanted) : []).slice(
+      0,
+      MAX_SUGGESTIONS,
+    );
     const suggestions = [
       ...new Set([...listedIn.flatMap((d) => d.headwords.map(cleanText)), ...prefixed]),
     ].slice(0, MAX_SUGGESTIONS);

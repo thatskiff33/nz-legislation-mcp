@@ -145,7 +145,7 @@ describe("get_definition", () => {
     expect(listed.suggestions).toEqual(["associated, associated person, person associated"]);
   });
 
-  it("gives a pointer as written, with the target's ID, and does not follow it", async () => {
+  it("gives a pointer as written, with the IDs of the provisions it links to, and does not follow it", async () => {
     const out = await getDefinition.run(
       { version_id: ITA, term: "employee share scheme beneficiary" },
       itaDeps(),
@@ -208,19 +208,25 @@ describe("get_definition", () => {
     expect(out.notes.find((n) => n.startsWith('"b" is listed'))).toMatch(/head 9 .*; and more\./u);
   });
 
-  it("offers at most 20 suggestions that begin the same way", async () => {
-    const paras = Array.from(
-      { length: 22 },
-      (_, i) =>
-        `<def-para><para><text><def-term>alpha ${String(i).padStart(2, "0")}</def-term> means x</text></para></def-para>`,
-    ).join("");
+  it("offers at most 20 suggestions, and lists no more in the note", async () => {
+    // 22 headwords that begin the same way, and one paragraph that lists the term.
+    const paras = [
+      ...Array.from(
+        { length: 22 },
+        (_, i) =>
+          `<def-para><para><text><def-term>alpha ${String(i).padStart(2, "0")}</def-term> means x</text></para></def-para>`,
+      ),
+      `<def-para><para><text><def-term>zz</def-term>, alpha 99, and c, means x</text></para></def-para>`,
+    ].join("");
     const out = await getDefinition.run(
       { version_id: ITA, term: "alpha 99" },
       itaDeps(1, `<act><body>${paras}</body></act>`),
       signal,
     );
-    expect(out.suggestions).toEqual(
-      Array.from({ length: 20 }, (_, i) => `alpha ${String(i).padStart(2, "0")}`),
+    const twenty = Array.from({ length: 20 }, (_, i) => `alpha ${String(i).padStart(2, "0")}`);
+    expect(out.suggestions).toEqual(["zz", ...twenty.slice(0, 19)]);
+    expect(out.notes).toContain(
+      `No definition paragraph in ${ITA} has the headword "alpha 99". ${MAY_MISS} Headwords that begin the same way (suggestions, not matches): ${twenty.join("; ")}.`,
     );
   });
 
@@ -380,6 +386,12 @@ describe("caching and shared reads", () => {
     });
     await getDefinition.run({ version_id: ITA, term: "tax" }, d, signal);
     const { title, definitions } = await readDefinitions(chunked(YA1_XML));
+    // The items of a list in a headword or qualifier count too ("associated, associated person,
+    // person associated" in this extract).
+    const listed = (words: string) => {
+      const items = words.split(/,\s*(?:(?:and|or)\s+)?/u).map((w) => w.trim().toLowerCase());
+      return items.length > 1 ? items.filter((w) => w !== "").join("").length : 0;
+    };
     const expected = definitions.reduce(
       (sum, e) =>
         sum +
@@ -387,9 +399,11 @@ describe("caching and shared reads", () => {
         e.headwords.join("").length +
         (e.qualifier?.length ?? 0) +
         (e.pointer?.words.length ?? 0) +
+        [...e.headwords, e.qualifier ?? ""].reduce((n, w) => n + listed(w), 0) +
         256,
       title.length,
     );
+    expect(definitions.some((e) => listed(e.headwords.join("")) > 0)).toBe(true);
     expect((d.textCache as MemoryCache).weight).toBe(expected);
   });
 
@@ -631,6 +645,35 @@ describe("caching and shared reads", () => {
     await Promise.all([b, c]);
   });
 
+  it("does not keep an older read after a refresh's 404 dropped the kept copy", async () => {
+    // Read 0 (a refresh) waits; read 1 (a later refresh) is answered 404 and drops the copy.
+    const { promise: gate, resolve: open } = Promise.withResolvers<undefined>();
+    let reads = 0;
+    const source: ToolDeps["xml"] = () => {
+      reads += 1;
+      const n = reads;
+      return (async function* () {
+        if (n === 2) throw xmlErrors.notFound(ITA, "https://example.test/");
+        if (n === 1) await gate;
+        yield YA1_XML;
+      })();
+    };
+    const d: ToolDeps = { ...itaDeps(4), xml: source, textCache: createTextCache() };
+    const a = getDefinition.run({ version_id: ITA, term: "tax", refresh: true }, d, signal);
+    await settle();
+    await expect(
+      getDefinition.run({ version_id: ITA, term: "tax", refresh: true }, d, signal),
+    ).rejects.toMatchObject({ kind: "not_found" });
+    open(undefined);
+    await a;
+    // Read 0 started before the drop, so it was not kept: the next call reads again.
+    await getDefinition.run({ version_id: ITA, term: "tax" }, d, signal);
+    expect(reads).toBe(3);
+    // That read started after the drop, so it was kept.
+    await getDefinition.run({ version_id: ITA, term: "tax" }, d, signal);
+    expect(reads).toBe(3);
+  });
+
   it("does not join a read that started before a refresh call", async () => {
     const { source, release, signals } = gated(YA1_XML);
     const d: ToolDeps = { ...itaDeps(3), xml: source };
@@ -649,6 +692,18 @@ describe("caching and shared reads", () => {
   it("works with the text cache off", async () => {
     const out = await getDefinition.run({ version_id: ITA, term: "tax" }, itaDeps(), signal);
     expect(out.total_matches).toBe(0);
+    // A refresh answered 404 has no kept copy to drop.
+    const missing: ToolDeps = {
+      ...itaDeps(),
+      xml: () => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () => Promise.reject(xmlErrors.notFound(ITA, "https://example.test/")),
+        }),
+      }),
+    };
+    await expect(
+      getDefinition.run({ version_id: ITA, term: "tax", refresh: true }, missing, signal),
+    ).rejects.toMatchObject({ kind: "not_found" });
     expect(createTextCache().size).toBe(0);
   });
 });
