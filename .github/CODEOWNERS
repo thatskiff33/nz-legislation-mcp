@@ -2,14 +2,17 @@
 # any path below: the agents' rule files, the other files AI coding tools load automatically
 # (instruction files and agent configuration, wherever they are), the workflows and other
 # repository configuration, and the files that set what users' machines run (owner decisions of
-# 19 and 20 December 2026, issue #135). Since 20 December 2026 the ruleset also requires an
-# approving review on every other pull request, and AGENTS.md rule 6 requires it to be the owner's.
+# 19 and 20 December 2026, issue #135). Since 20 December 2026 every other path is the owner's too
+# (the catch-all below), so every pull request needs the owner's approving review.
 #
 # A leading slash anchors a pattern at the repository root. A pattern with no other slash, such
 # as AGENTS.md or .claude/, matches that name in any directory, the root included (gitignore
 # rules, which CODEOWNERS follows). A trailing slash covers a directory and everything under it.
 # The last matching pattern wins, so a pattern added below these can take a path away from the
 # owner. test/codeowners.test.ts checks that it has not.
+
+# Every path, so every pull request needs the owner's review (owner decision, 20 December 2026, #135).
+* @thatskiff33
 
 # Agent instruction files and configuration, in any directory.
 AGENTS.md @thatskiff33
