@@ -132,6 +132,31 @@ describe("get_legislation", () => {
     expect(out).toMatchObject({ agency_pilot_record: true, provisional_id: true, permalink: null });
     expect(out.links.pdf).toBe("https://www.agency.example/code.pdf");
     expect(out.notes.join(" ")).toContain("pilot service");
+    // The text tools cannot read a provisional ID, so the note points to the links instead.
+    expect(out.notes[1]).toBe(
+      "This result is metadata and any links, not the text. The text tools cannot read this record; open its links, if it has any.",
+    );
+    expect(out.notes.join(" ")).not.toContain("get_provision_text");
+  });
+
+  it("says a provisional record with no formats has no text here, and has no links", async () => {
+    const id = "secondary-legislation_agency-drafted_2026_~346218_en_2026-10-20";
+    const { deps: d } = deps([
+      json({
+        work_id: "secondary-legislation_agency-drafted_2026_~346218",
+        version_id: id,
+        title: "Example Notice 2026",
+        publisher: "Agency",
+        legislation_type: "secondary_legislation",
+        formats: [],
+      }),
+    ]);
+    const out = await getLegislation.run({ version_id: id }, d, signal);
+    expect(getLegislation.outputSchema.parse(out)).toEqual(out);
+    expect(out.links).toEqual({});
+    expect(out.notes).toContain(
+      "This result is metadata and any links, not the text. The text tools cannot read this record; open its links, if it has any.",
+    );
   });
 
   it("defaults as_at to today in NZ and reports newer (future) versions", async () => {
@@ -145,6 +170,10 @@ describe("get_legislation", () => {
       is_latest_version: false,
       newer_versions_exist: true,
     });
+    expect(out.notes.slice(0, 2)).toEqual([
+      "Unofficial tool. The official version is on legislation.govt.nz.",
+      "This result is metadata and links, not the text. Read the wording with get_table_of_contents and get_provision_text.",
+    ]);
     expect(out.notes.join(" ")).toContain("as_at defaulted to today");
     expect(out.notes.join(" ")).toContain("Newer versions exist");
   });
@@ -153,7 +182,16 @@ describe("get_legislation", () => {
     const { deps: d } = deps([json(versionsPage(WORK, ["2026-09-04", "2026-07-10"]))]);
     const out = await getLegislation.run({ work_id: WORK, as_at: "2026-10-01" }, d, signal);
     expect(out).toMatchObject({ is_latest_version: true, newer_versions_exist: false });
-    expect(out.notes).toHaveLength(1);
+    expect(out.notes).toEqual([
+      "Unofficial tool. The official version is on legislation.govt.nz.",
+      "This result is metadata and links, not the text. Read the wording with get_table_of_contents and get_provision_text.",
+    ]);
+  });
+
+  it("says it does not return the text, in its description", () => {
+    expect(getLegislation.description).toContain(
+      "Get metadata and links for one version of a piece of NZ legislation. It does not return the text: get_table_of_contents gives the structure and get_provision_text the wording (not for agency-published records).",
+    );
   });
 
   it("picks between versions sharing a date by a fixed rule, whatever order the API lists them in", async () => {
@@ -732,19 +770,19 @@ describe("cached results say when they were fetched, and refresh asks PCO again"
       [json(record), json({ ...record, title: "New title" })],
       clock.now,
     );
-    expect((await getLegislation.run({ version_id: id }, d, signal)).notes).toHaveLength(1);
+    expect((await getLegislation.run({ version_id: id }, d, signal)).notes).toHaveLength(2);
 
     // One millisecond inside the default lifetime of 24 hours.
     clock.at(T0 + 24 * HOUR - 1);
     const cached = await getLegislation.run({ version_id: id }, d, signal);
     expect(getLegislation.outputSchema.parse(cached)).toEqual(cached);
     expect(cached.title).toBe("Old title");
-    expect(cached.notes).toHaveLength(2);
-    expect(cached.notes[1]).toBe(cacheNote("18 December 2026 at 4:10 pm", "about 24 hours ago"));
+    expect(cached.notes).toHaveLength(3);
+    expect(cached.notes[2]).toBe(cacheNote("18 December 2026 at 4:10 pm", "about 24 hours ago"));
 
     const refreshed = await getLegislation.run({ version_id: id, refresh: true }, d, signal);
     expect(refreshed.title).toBe("New title");
-    expect(refreshed.notes).toHaveLength(1);
+    expect(refreshed.notes).toHaveLength(2);
     expect(fake.calls).toHaveLength(2);
     expect((await getLegislation.run({ version_id: id }, d, signal)).title).toBe("New title");
     expect(fake.calls).toHaveLength(2);
