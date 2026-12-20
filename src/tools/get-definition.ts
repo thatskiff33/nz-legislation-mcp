@@ -150,7 +150,6 @@ function build(
  * build itself stops only when no call is left waiting on it.
  */
 async function waitFor(shared: SharedBuild, signal: AbortSignal): Promise<Built> {
-  if (signal.aborted) throw apiErrors.cancelled();
   shared.waiting += 1;
   const { promise: cancelled, reject } = Promise.withResolvers<never>();
   // Set by the abort listener (kept in an object: TypeScript cannot track closures).
@@ -183,6 +182,9 @@ async function definitionsOf(
     tracker.record(cached.storedAt, cached.mark);
     return { index: cached.value as DefinitionIndex, incomplete: false };
   }
+  // A call cancelled already neither starts a read nor joins one (a read it started would have
+  // no caller waiting to stop it).
+  if (signal.aborted) throw apiErrors.cancelled();
   const built = await waitFor(build(deps, versionId, refresh, tracker), signal);
   tracker.record(built.fetchedAt, built.mark);
   return built;

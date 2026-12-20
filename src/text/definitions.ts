@@ -11,13 +11,13 @@
 import { CONTROL, INVISIBLE } from "./slice.js";
 
 /** A `<def-term>` or a cross-reference in the opening text: where it starts and ends in `raw`. */
-export interface Span {
+interface Span {
   readonly start: number;
   readonly end: number;
 }
 
 /** A cross-reference (`<intref>` or `<extref>`) and the ID in its `href`, as the XML gives it. */
-export interface RefSpan extends Span {
+interface RefSpan extends Span {
   readonly href: string | null;
 }
 

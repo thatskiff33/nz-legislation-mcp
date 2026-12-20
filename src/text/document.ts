@@ -461,6 +461,8 @@ interface DefinitionDraft {
 interface DefinitionCapture {
   readonly depth: number;
   writer: Writer;
+  /** The outermost paragraph's lead-in, which a nested paragraph shares. */
+  readonly leadIn: string | null;
 }
 
 interface Capture {
@@ -629,7 +631,8 @@ async function readDocument(
     if (trailing !== null && depth === trailing.depth) {
       if (name === "label-para") {
         // Rendered as it would be inside the paragraph: from the paragraph's own level.
-        definition = { depth: depth - 1, writer: trailing.draft.writer };
+        const { writer, leadIn } = trailing.draft;
+        definition = { depth: depth - 1, writer, leadIn };
         indent = 0;
         trailing.resumed = true;
       } else {
@@ -657,12 +660,12 @@ async function readDocument(
     const inRepealed = repealed || repealedFlags.includes(true);
     if (definition === null) {
       const writer = new TextWriter();
-      definition = { depth, writer };
+      const leadIn = lastTexts.at(-1) ?? null;
+      definition = { depth, writer, leadIn };
       indent = 0;
       resetEmpowering();
       // The marker leads the paragraph's line, as it does inside its provision.
       if (repealed) writer.label("[Repealed] ");
-      const leadIn = lastTexts.at(-1) ?? null;
       drafts.push({
         depth,
         id,
@@ -678,7 +681,7 @@ async function readDocument(
       const previous = { capture: definition, writer: definition.writer };
       // The rendering rules indent this paragraph one level more than the current indent.
       definition.writer = new Tee(previous.writer, writer, indent + 1);
-      const leadIn = drafts[0]?.leadIn ?? null;
+      const { leadIn } = definition;
       drafts.push({
         depth,
         id,
