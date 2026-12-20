@@ -104,6 +104,10 @@ describe("http binary", () => {
     try {
       const port = await new Promise<number>((resolve, reject) => {
         let log = "";
+        // Fail before the test's own 30 s timeout, so the finally below still stops the server.
+        const timer = setTimeout(() => {
+          reject(new Error(`no valid "listening" line within 20 s: ${log}`));
+        }, 20_000);
         child.stderr.setEncoding("utf8");
         child.stderr.on("data", (d: string) => {
           log += d;
@@ -114,13 +118,15 @@ describe("http binary", () => {
             try {
               ({ address } = JSON.parse(line) as { address: string });
             } catch {
-              continue; // a malformed line is skipped; the test times out if none is valid
+              continue; // a malformed line is skipped; the timer above fails the test if none is valid
             }
+            clearTimeout(timer);
             resolve(Number(new URL(address).port));
             return;
           }
         });
         child.on("exit", (code) => {
+          clearTimeout(timer);
           reject(new Error(`exited ${String(code)}: ${log}`));
         });
       });
