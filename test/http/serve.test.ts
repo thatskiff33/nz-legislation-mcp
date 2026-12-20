@@ -331,6 +331,21 @@ describe("serveHttp", () => {
     expect(t.stderr.join("")).toContain('"publicUrl":"http://localhost:9000/mcp"');
   });
 
+  it("logs a configured public URL as set when the port is fixed", async () => {
+    const t = io({
+      LEGISLATION_NZ_API_KEY: DUMMY_KEY,
+      LEGISLATION_NZ_PUBLIC_URL: "http://localhost:0/mcp",
+    });
+    expect(await serveHttp(t.value)).toBeUndefined();
+    expect(t.stderr.join("")).toContain('"publicUrl":"http://localhost:0/mcp"');
+  });
+
+  it("brackets an IPv6 host in the listening address", async () => {
+    const t = io({ LEGISLATION_NZ_API_KEY: DUMMY_KEY, LEGISLATION_NZ_HTTP_HOST: "::1" });
+    expect(await serveHttp(t.value)).toBeUndefined();
+    expect(t.stderr.join("")).toContain('"address":"http://[::1]:8080/mcp"');
+  });
+
   it("reports a port that cannot be bound", async () => {
     const t = io({ LEGISLATION_NZ_API_KEY: DUMMY_KEY }, fakeFetch().fn, () =>
       Promise.reject(new Error("EADDRINUSE")),

@@ -104,16 +104,21 @@ describe("http binary", () => {
     try {
       const port = await new Promise<number>((resolve, reject) => {
         let log = "";
-        child.stderr.on("data", (d: Buffer) => {
-          log += d.toString();
+        child.stderr.setEncoding("utf8");
+        child.stderr.on("data", (d: string) => {
+          log += d;
           // Only whole lines: a chunk can end part-way through one.
-          const line = log
-            .split("\n")
-            .slice(0, -1)
-            .find((l) => l.includes('"message":"listening"'));
-          if (line === undefined) return;
-          const { address } = JSON.parse(line) as { address: string };
-          resolve(Number(new URL(address).port));
+          for (const line of log.split("\n").slice(0, -1)) {
+            if (!line.includes('"message":"listening"')) continue;
+            let address: string;
+            try {
+              ({ address } = JSON.parse(line) as { address: string });
+            } catch {
+              continue; // a malformed line is skipped; the test times out if none is valid
+            }
+            resolve(Number(new URL(address).port));
+            return;
+          }
         });
         child.on("exit", (code) => {
           reject(new Error(`exited ${String(code)}: ${log}`));
