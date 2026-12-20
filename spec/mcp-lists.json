@@ -904,6 +904,10 @@
               "description": "Include amendment history notes (default false).",
               "type": "boolean"
             },
+            "include_defined_terms": {
+              "description": "Also return defined_terms, the list of defined terms that the official XML attaches to the provision (the website's \"Defined in this Act\"), on the first page only (default false). Mostly found in the Income Tax Act 2007.",
+              "type": "boolean"
+            },
             "max_chars": {
               "description": "Characters of text to return (default 15000).",
               "type": "integer",
@@ -1093,6 +1097,39 @@
               "minimum": -9007199254740991,
               "maximum": 9007199254740991,
               "description": "Length of the whole provision text, in characters. The same on every page of one reading."
+            },
+            "defined_terms": {
+              "description": "Only with include_defined_terms, on the first page (offset 0): the provision's listed defined terms, de-duplicated, in the order listed. An interpretation aid as published: see notes.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "term": {
+                    "type": "string",
+                    "description": "The term as the list gives it."
+                  },
+                  "definition_id": {
+                    "description": "ID of the definition paragraph that holds the definition, as get_definition gives it. Null if the link does not lead to a definition in this version, or the term is defined in the body of a provision.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "provision_id": {
+                    "description": "ID of the provision that holds the definition: pass it to get_provision_text. Null if the link does not lead to a definition in this version.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "term",
+                  "definition_id",
+                  "provision_id"
+                ],
+                "additionalProperties": false
+              }
             },
             "notes": {
               "type": "array",

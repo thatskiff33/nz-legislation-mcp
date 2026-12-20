@@ -11,7 +11,12 @@ import { cacheLifetimes, FetchTracker, nextMark } from "../api/cache.js";
 import { ApiError, apiErrors } from "../api/errors.js";
 import { DefinedTermSchema } from "../domain/schemas.js";
 import { normaliseTerm, outsideParentheses } from "../text/definitions.js";
-import { readDefinitions, type DefinitionEntry, type MatchedEntry } from "../text/document.js";
+import {
+  readDefinitions,
+  type DefinitionEntry,
+  type MatchedEntry,
+  type TermTarget,
+} from "../text/document.js";
 import { safeCut } from "../text/slice.js";
 import {
   cacheNotes,
@@ -55,6 +60,8 @@ interface DefinitionIndex {
     readonly keys: readonly string[];
     readonly listed: readonly string[];
   }[];
+  /** Where each defined term and definition paragraph sits, by `id` (for get_provision_text). */
+  readonly targets: ReadonlyMap<string, TermTarget>;
   /** Approximate size in characters, for the text cache's budget. */
   readonly weight: number;
 }
@@ -143,8 +150,15 @@ function qualifierItems(qualifier: string): string[] {
   return listItems(reference === -1 ? items : items.slice(0, reference));
 }
 
+/** Approximate size of one target in the index: its key and two IDs, plus a little. */
+const TARGET_WEIGHT = 64;
+
 /** An index of what one read of the XML found. */
-function indexOf(title: string, definitions: readonly DefinitionEntry[]): DefinitionIndex {
+function indexOf(
+  title: string,
+  definitions: readonly DefinitionEntry[],
+  targets: ReadonlyMap<string, TermTarget>,
+): DefinitionIndex {
   const entries = definitions.map((d) => ({
     definition: d,
     keys: d.headwords.map(normaliseTerm),
@@ -160,9 +174,9 @@ function indexOf(title: string, definitions: readonly DefinitionEntry[]): Defini
       (d.pointer?.words.length ?? 0) +
       listed.join("").length +
       256,
-    title.length,
+    title.length + targets.size * TARGET_WEIGHT,
   );
-  return { title, entries, weight };
+  return { title, entries, targets, weight };
 }
 
 /**
@@ -196,7 +210,7 @@ function build(
   const run = async (): Promise<Built> => {
     try {
       const doc = await readDefinitions(deps.xml(versionId, controller.signal));
-      const index = indexOf(doc.title, doc.definitions);
+      const index = indexOf(doc.title, doc.definitions, doc.targets);
       if (!doc.incomplete) {
         keep(deps, key, started, index);
       } else if (refresh) {
@@ -265,6 +279,22 @@ async function definitionsOf(
   const built = await waitFor(build(deps, versionId, refresh, tracker), signal);
   tracker.record(built.fetchedAt, built.mark);
   return built;
+}
+
+/**
+ * Where the definitions of a version's defined terms are (issue #182), from the same kept index
+ * and the same shared read as get_definition. `incomplete` is true if the XML stopped being
+ * readable part-way, so a target not found may just not have been reached.
+ */
+export async function definitionTargets(
+  deps: ToolDeps,
+  versionId: string,
+  refresh: boolean,
+  signal: AbortSignal,
+  tracker: FetchTracker,
+): Promise<{ readonly targets: ReadonlyMap<string, TermTarget>; readonly incomplete: boolean }> {
+  const { index, incomplete } = await definitionsOf(deps, versionId, refresh, signal, tracker);
+  return { targets: index.targets, incomplete };
 }
 
 /** Length of the beginning two strings share. */

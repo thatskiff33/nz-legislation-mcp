@@ -433,7 +433,7 @@ describe("caching and shared reads", () => {
       [ITA]: YA1_XML,
     });
     await getDefinition.run({ version_id: ITA, term: "tax" }, d, signal);
-    const { title, definitions } = await readDefinitions(chunked(YA1_XML));
+    const { title, definitions, targets } = await readDefinitions(chunked(YA1_XML));
     // The items of a list in a headword or qualifier count too ("associated, associated person,
     // person associated" in this extract).
     const listed = (words: string) => {
@@ -449,8 +449,10 @@ describe("caching and shared reads", () => {
         (e.pointer?.words.length ?? 0) +
         [...e.headwords, e.qualifier ?? ""].reduce((n, w) => n + listed(w), 0) +
         256,
-      title.length,
+      // The places lists of defined terms link to: 64 each (#182).
+      title.length + targets.size * 64,
     );
+    expect(targets.size).toBeGreaterThan(definitions.length);
     expect(definitions.some((e) => listed(e.headwords.join("")) > 0)).toBe(true);
     expect((d.textCache as MemoryCache).weight).toBe(expected);
   });
