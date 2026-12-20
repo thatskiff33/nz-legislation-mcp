@@ -51,9 +51,11 @@ leaves GitHub. The merge does make the Git tag public and moves the Claude Code 
        on its own native runner (inside BuildKit, without access to the publishing credentials),
        scanned, and pushed by digest with an SBOM and provenance. This is a second build and a
        second scan: the images `container-scan` built are not kept, so the image that is pushed
-       is scanned just before its push. A merge job then installs cosign, tags the
-       multi-architecture image on `ghcr.io/thatskiff33/nz-legislation-mcp` and signs it with
-       cosign (keyless). The digests are printed in the job summaries.
+       is scanned just before its push. A merge job then installs cosign (pinned to 3.1.6), tags
+       the multi-architecture image on `ghcr.io/thatskiff33/nz-legislation-mcp` and signs it with
+       cosign (keyless). It takes the two digests from the build jobs' outputs, which a later job
+       cannot change, and stops before tagging unless both are set and the digest files the builds
+       uploaded name exactly those two (#145). The digests are printed in the job summaries.
 4. `publish-release` publishes the draft GitHub release once npm, the bundle and the container
    have all succeeded. It does not use the `release` environment itself.
 5. After npm has the new version, publish to the MCP Registry by hand (see below).
@@ -159,9 +161,14 @@ release, so that every later job is skipped, but this has not been tested.
     publish it (`gh release edit <tag> --draft=false`).
 - **A container build failed, or the merge was cancelled:** the image built by any finished leg
   is already in the registry by digest, but untagged and unsigned, so nothing points users at it.
-  Re-run the failed jobs (each leg replaces its digest record; the merge checks there are exactly
-  two). If the release is abandoned, delete the untagged versions from the package's page on
-  GitHub.
+  Re-run the failed jobs (each leg replaces its digest record). The merge signs only the digests
+  in the build jobs' outputs and checks the records against them. GitHub's documentation does not
+  say how a re-run leg's output combines with the output the other leg kept from the earlier
+  attempt, so after a re-run of one leg the merge may stop with `No amd64 digest from build` (or
+  arm64), or with `The digest files do not match the build jobs' outputs`, before it tags
+  anything. If it does, re-run both build jobs (each job's own "Re-run" on the run page), so that
+  both outputs come from one attempt. If the release is abandoned, delete the untagged versions
+  from the package's page on GitHub.
   - The scan inside a container build can still fail after `container-scan` passed in the same
     run, for example on a finding added to Trivy's vulnerability database during the wait (the
     publishing scan downloads the database again after the wait). npm and the bundle may then

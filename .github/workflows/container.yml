@@ -132,6 +132,13 @@ jobs:
     permissions:
       contents: read
       packages: write
+    # The digest each leg pushed, which `merge` tags and signs (#145). A later job cannot change a
+    # job's outputs, as it can an artifact. GitHub combines a matrix's outputs from all its legs in
+    # no set order, and does not set an output whose value is empty. So each leg sets only its own
+    # architecture's output, and the other leg's empty value cannot overwrite it.
+    outputs:
+      digest-amd64: ${{ matrix.arch == 'amd64' && steps.build.outputs.digest || '' }}
+      digest-arm64: ${{ matrix.arch == 'arm64' && steps.build.outputs.digest || '' }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -220,7 +227,8 @@ jobs:
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 7
-          # A re-run of a failed leg replaces its earlier digest file (merge checks the count).
+          # A re-run of a failed leg replaces its earlier digest file. `merge` signs only the
+          # digests in the build jobs' outputs, and stops unless these files name exactly those.
           overwrite: true
 
   # Tag the multi-architecture image (both digests) and sign it, keyless, by digest.
@@ -271,16 +279,27 @@ jobs:
         name: Create the multi-architecture image
         working-directory: ${{ runner.temp }}/digests
         env:
+          # The build jobs' own outputs (#145): the only digests tagged and signed.
+          DIGEST_AMD64: ${{ needs.build.outputs.digest-amd64 }}
+          DIGEST_ARM64: ${{ needs.build.outputs.digest-arm64 }}
           TAGS: ${{ steps.meta.outputs.tags }}
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          digests=(*)
-          [[ ${#digests[@]} -eq 2 ]] || { echo "Expected 2 digests, found ${#digests[@]}" >&2; exit 1; }
-          sources=()
-          for d in "${digests[@]}"; do
-            [[ "$d" =~ ^[0-9a-f]{64}$ ]] || { echo "Not a digest: $d" >&2; exit 1; }
-            sources+=("$IMAGE@sha256:$d")
-          done
+          # Both outputs must be set and be digests. One is empty if GitHub did not carry it into
+          # this attempt (after a re-run of one leg, for example): stop before anything is tagged.
+          [[ "$DIGEST_AMD64" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No amd64 digest from build" >&2; exit 1; }
+          [[ "$DIGEST_ARM64" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No arm64 digest from build" >&2; exit 1; }
+          [[ "$DIGEST_AMD64" != "$DIGEST_ARM64" ]] || { echo "Both builds report one digest" >&2; exit 1; }
+          # The digest files must name exactly these two images: no more, no fewer, no others. A
+          # re-run leg replaces its file, so an output kept from an earlier attempt that differs
+          # from that leg's newest push stops here too. Nothing from the files is used or printed.
+          expected="$(printf '%s\n' "${DIGEST_AMD64#sha256:}" "${DIGEST_ARM64#sha256:}" | LC_ALL=C sort)"
+          found="$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)"
+          [[ "$found" == "$expected" ]] || {
+            echo "The digest files do not match the build jobs' outputs; not signing." >&2
+            exit 1
+          }
+          sources=("$IMAGE@$DIGEST_AMD64" "$IMAGE@$DIGEST_ARM64")
           tags=()
           while IFS= read -r tag; do [[ -n "$tag" ]] && tags+=(-t "$tag"); done <<< "$TAGS"
           docker buildx imagetools create "${tags[@]}" "${sources[@]}"
