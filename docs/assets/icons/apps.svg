@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="apps-title apps-desc">
+  <title id="apps-title">App tiles</title>
+  <desc id="apps-desc">Four tiles: other apps.</desc>
+  <!-- A navy tile in the banner's colours, so the icon reads the same on light and dark pages. -->
+  <rect x="1" y="1" width="46" height="46" rx="10" fill="#1c2c4f" stroke="#34466e" stroke-width="2"/>
+  <g fill="none" stroke="#d4ae5c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="12" y="12" width="10" height="10" rx="2"/>
+    <rect x="26" y="12" width="10" height="10" rx="2"/>
+    <rect x="12" y="26" width="10" height="10" rx="2"/>
+    <rect x="26" y="26" width="10" height="10" rx="2"/>
+  </g>
+</svg>
