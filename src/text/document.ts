@@ -105,12 +105,48 @@ export interface DefinitionEntry {
   readonly provision: MatchedEntry | null;
 }
 
+/**
+ * Where a defined term's definition is (issue #182): the definition paragraph that holds it, and
+ * the provision (or schedule, part or subpart) that holds it, by their `id`s as the XML gives them.
+ */
+export interface TermTarget {
+  /** The innermost definition paragraph holding the element, or null if it is in none. */
+  readonly definitionId: string | null;
+  readonly provisionId: string | null;
+}
+
 export interface DefinitionsResult {
   readonly title: string;
   readonly definitions: readonly DefinitionEntry[];
+  /**
+   * Every `<def-term>` and `<def-para>` of this Act that has an `id`, by that `id`: the elements
+   * the lists of defined terms link to.
+   */
+  readonly targets: ReadonlyMap<string, TermTarget>;
   /** True if the XML stopped being readable part-way; what was read before then is kept. */
   readonly incomplete: boolean;
 }
+
+/** One entry of a list of defined terms (`<ird.aids><term.list><term href>`), as written. */
+export interface TermLink {
+  readonly term: string;
+  /** The `href`, as the XML gives it: the ID of the element where the term is defined. */
+  readonly href: string | null;
+}
+
+/** The lists of defined terms in a rendered provision, de-duplicated and capped. */
+export interface TermLinks {
+  readonly links: readonly TermLink[];
+  /** True if more distinct terms were listed than the cap. */
+  readonly truncated: boolean;
+}
+
+/**
+ * Most distinct terms kept from the lists of one rendered provision. The longest list in the
+ * Income Tax Act 2007 (as at 2026-09-04) has 61 terms; a whole part, chosen by ID, holds the lists
+ * of all its provisions.
+ */
+export const MAX_TERM_LINKS = 200;
 
 export interface ReadResult {
   readonly title: string;
@@ -120,6 +156,8 @@ export interface ReadResult {
   /** The preferred match: the first that is not repealed, else the first. Null if none. */
   readonly found: MatchedEntry | null;
   readonly text: string | null;
+  /** The lists of defined terms in the preferred match (empty if none). */
+  readonly terms: TermLinks;
   /** True if the XML stopped being readable part-way; what was matched before then is kept. */
   readonly incomplete: boolean;
 }
@@ -475,7 +513,14 @@ interface Capture {
   readonly writer: TextWriter;
   /** Whether "[Repealed]" still needs writing for the captured element itself. */
   repealedPending: boolean;
+  /** The lists of defined terms in the element, as read so far (de-duplicated). */
+  readonly links: TermLink[];
+  /** Keys of the links kept, for de-duplication. */
+  readonly seen: Set<string>;
+  truncated: boolean;
 }
+
+const NO_TERMS: TermLinks = { links: [], truncated: false };
 
 /** Reads legislation XML from `chunks`. */
 export async function readLegislation(
@@ -493,16 +538,18 @@ export async function readLegislation(
  */
 export async function readDefinitions(chunks: AsyncIterable<string>): Promise<DefinitionsResult> {
   const definitions: DefinitionEntry[] = [];
-  const doc = await readDocument(chunks, { fullOutline: true }, definitions);
-  return { title: doc.title, definitions, incomplete: doc.incomplete };
+  const targets = new Map<string, TermTarget>();
+  const doc = await readDocument(chunks, { fullOutline: true }, { definitions, targets });
+  return { title: doc.title, definitions, targets, incomplete: doc.incomplete };
 }
 
-/** {@link readLegislation}, and, given a `definitions` list, {@link readDefinitions}. */
+/** {@link readLegislation}, and, given lists to fill, {@link readDefinitions}. */
 async function readDocument(
   chunks: AsyncIterable<string>,
   options: ReadOptions,
-  definitions: DefinitionEntry[] | undefined,
+  sinks: { definitions: DefinitionEntry[]; targets: Map<string, TermTarget> } | undefined,
 ): Promise<ReadResult> {
+  const definitions = sinks?.definitions;
   const parser = sax.parser(true, { trim: false, normalize: false });
   const outline: OutlineEntry[] = [];
   /** Element names currently open. */
@@ -563,6 +610,11 @@ async function readDocument(
    */
   let trailing: { draft: DefinitionDraft; depth: number; resumed: boolean } | null = null;
   const sink: DefinitionEntry[] = definitions ?? [];
+  /** Definitions mode: the definition paragraphs of this Act now open, innermost last. */
+  const openParas: { readonly depth: number; readonly id: string | null }[] = [];
+  /** A `<term>` of a list of defined terms being read, in the captured element. */
+  let termCollect: { depth: number; raw: string; href: string | null; into: Capture } | null =
+    null;
   /** What is being rendered: a provision, or (in definitions mode) a definition paragraph. */
   const rendering = (): { readonly depth: number; readonly writer: Writer } | null =>
     capture ?? definition;
@@ -570,11 +622,13 @@ async function readDocument(
   // Mutated inside parser callbacks, so kept in an object (TypeScript cannot track closures).
   const state: {
     matches: Match[];
+    /** The lists of defined terms of each match, in the same order. */
+    termLists: TermLinks[];
     parseError: Error | undefined;
     stop: boolean;
     /** Schedule nesting level whose clauses are being collected, to stop at its end. */
     scheduleScope: number;
-  } = { matches: [], parseError: undefined, stop: false, scheduleScope: -1 };
+  } = { matches: [], termLists: [], parseError: undefined, stop: false, scheduleScope: -1 };
 
   const currentWithin = (): readonly Enclosing[] => {
     if (withinDirty) {
@@ -695,6 +749,42 @@ async function readDocument(
     }
   };
 
+  /**
+   * Definitions mode, when an element opens: a `<def-term>` or `<def-para>` of this Act with an
+   * `id` is a place a list of defined terms can link to. The first element with an `id` keeps it.
+   */
+  const recordTarget = (
+    targets: Map<string, TermTarget>,
+    name: string,
+    depth: number,
+    attributes: Readonly<Record<string, unknown>>,
+  ): void => {
+    if (notThisActDepth >= 0 || (name !== "def-para" && name !== "def-term")) return;
+    const rawId = attributes["id"];
+    const id = typeof rawId === "string" ? rawId : null;
+    if (name === "def-para") openParas.push({ depth, id });
+    if (id === null || targets.has(id)) return;
+    const provision = owners.findLast((o) => o !== null && o.kind !== "crosshead") ?? null;
+    targets.set(id, {
+      definitionId: openParas.at(-1)?.id ?? null,
+      provisionId: provision?.id ?? null,
+    });
+  };
+
+  /** A `<term>` of a list of defined terms has closed: it is kept, unless already listed. */
+  const finishTerm = (term: { raw: string; href: string | null; into: Capture }): void => {
+    const { into, href } = term;
+    const words = asWritten(term.raw);
+    const key = JSON.stringify([words, href]);
+    if (words === "" || into.seen.has(key)) return;
+    if (into.links.length >= MAX_TERM_LINKS) {
+      into.truncated = true;
+      return;
+    }
+    into.seen.add(key);
+    into.links.push({ term: words, href });
+  };
+
   /** Definitions mode, for each piece of text: the lead-in and opening words collected. */
   const textForDefinitions = (raw: string): void => {
     if (textCollect !== null) textCollect.raw += raw;
@@ -705,6 +795,7 @@ async function readDocument(
   /** Definitions mode, when an element closes: a <text> becomes its parent's last text. */
   const closeForDefinitions = (depth: number): void => {
     lastTexts.pop();
+    if (openParas.at(-1)?.depth === depth) openParas.pop();
     if (textCollect !== null && depth === textCollect.depth) {
       // The lead-in is the parent's first <text> with words (an empty <text/> can follow it).
       const words = asWritten(textCollect.raw);
@@ -817,12 +908,29 @@ async function readDocument(
         labelSeen: false,
         writer: new TextWriter(),
         repealedPending: repealed,
+        links: [],
+        seen: new Set(),
+        truncated: false,
       };
       indent = 0;
       resetEmpowering();
     }
 
+    if (sinks !== undefined) recordTarget(sinks.targets, name, depth, node.attributes);
     if (definitions !== undefined) openForDefinitions(name, depth, node.attributes, repealed);
+
+    // A list of defined terms in the element being rendered (never rendered as text). Lists in a
+    // quoted amendment or a note are not this provision's.
+    if (
+      name === "term" &&
+      capture !== null &&
+      notThisActDepth < 0 &&
+      parentName === "term.list" &&
+      names.at(-2) === "ird.aids"
+    ) {
+      const href = node.attributes["href"];
+      termCollect = { depth, raw: "", href: typeof href === "string" ? href : null, into: capture };
+    }
 
     let closer = "";
     const active = rendering();
@@ -882,6 +990,7 @@ async function readDocument(
   parser.ontext = (raw: string) => {
     if (titleDepth >= 0) title += raw;
     if (collect !== null) collect.entry[collect.field] += raw;
+    if (termCollect !== null) termCollect.raw += raw;
     if (definitions !== undefined) textForDefinitions(raw);
     const active = rendering();
     if (active === null || skipDepth >= 0 || headerDepth >= 0) return;
@@ -906,6 +1015,10 @@ async function readDocument(
 
     if (depth === titleDepth) titleDepth = -1;
     if (depth === notThisActDepth) notThisActDepth = -1;
+    if (termCollect !== null && depth === termCollect.depth) {
+      finishTerm(termCollect);
+      termCollect = null;
+    }
     if (collect !== null && depth === collect.depth) {
       const { entry: owner, field } = collect;
       owner[field] = owner[field].replace(/\s+/gu, " ").trim();
@@ -991,6 +1104,7 @@ async function readDocument(
             w.write("[Repealed]");
           }
           state.matches.push({ entry: capture.entry, text: capture.writer.finish() });
+          state.termLists.push({ links: capture.links, truncated: capture.truncated });
           // Clauses can repeat across parts of one schedule: read to the end of that schedule.
           // Not when chosen by ID: one element has it, so there is nothing more to look for.
           if (
@@ -1045,13 +1159,16 @@ async function readDocument(
     throw xmlErrors.unreadable();
   }
 
-  const preferred = state.matches.find((m) => !m.entry.repealed) ?? state.matches[0];
+  const live = state.matches.findIndex((m) => !m.entry.repealed);
+  const chosen = live < 0 ? 0 : live;
+  const preferred = state.matches[chosen];
   return {
     title: title.replace(/\s+/gu, " ").trim(),
     outline,
     matches: state.matches,
     found: preferred?.entry ?? null,
     text: preferred?.text ?? null,
+    terms: state.termLists[chosen] ?? NO_TERMS,
     incomplete: state.parseError !== undefined,
   };
 }
