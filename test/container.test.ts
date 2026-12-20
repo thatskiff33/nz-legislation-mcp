@@ -140,13 +140,12 @@ describe("container workflow", () => {
     it("checks both outputs, and the digest files against them, before tagging", () => {
       const lines = shell(mergeStep);
       // The step starts with these checks, in this order, before it uses any digest.
-      expect(lines.slice(0, 10)).toEqual([
+      expect(lines.slice(0, 9)).toEqual([
         '[[ "$DIGEST_AMD64" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No amd64 digest from build" >&2; exit 1; }',
         '[[ "$DIGEST_ARM64" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No arm64 digest from build" >&2; exit 1; }',
         '[[ "$DIGEST_AMD64" != "$DIGEST_ARM64" ]] || { echo "Both builds report one digest" >&2; exit 1; }',
-        `expected="$(printf '%s\\n' "\${DIGEST_AMD64#sha256:}" "\${DIGEST_ARM64#sha256:}" | LC_ALL=C sort)"`,
-        `found="$(find . -mindepth 1 -maxdepth 1 -printf '%f\\n' | LC_ALL=C sort)"`,
-        '[[ "$found" == "$expected" ]] || {',
+        '[[ -f "${DIGEST_AMD64#sha256:}" && -f "${DIGEST_ARM64#sha256:}" \\',
+        '&& "$(find . -mindepth 1 -maxdepth 1 -printf x)" == xx ]] || {',
         `echo "The digest files do not match the build jobs' outputs; not signing." >&2`,
         "exit 1",
         "}",
@@ -154,8 +153,12 @@ describe("container workflow", () => {
       ]);
       // Those two are the only images merged: nothing else sets or adds to the list, and nothing
       // reads the file names for use.
-      const rest = lines.slice(10).join("\n");
+      const rest = lines.slice(9).join("\n");
       expect(rest).not.toMatch(/\bsources\+?=|\(\*\)|\bfind\b|\bls\b/u);
+      // After it is built, the list is only read: its two reads are the only uses of the name.
+      expect(rest.match(/\bsources\b/gu)).toHaveLength(2);
+      expect(rest.match(/"\$\{sources\[@\]\}"/gu)).toHaveLength(2);
+      expect(rest.match(/imagetools create/gu)).toHaveLength(1);
       expect(rest).toContain('docker buildx imagetools create "${tags[@]}" "${sources[@]}"');
       // The files checked are the build legs' artifacts, downloaded where the step runs.
       expect(mergeStep).toContain("\n        working-directory: ${{ runner.temp }}/digests\n");
