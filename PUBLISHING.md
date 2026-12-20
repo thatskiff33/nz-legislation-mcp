@@ -74,7 +74,7 @@ Before approving, check:
 - The run is the `Release` workflow on `main` for the release pull request's merge commit, and
   the waiting jobs are the publishing jobs named in step 3.
 - The tag points at that merge commit.
-- That pull request records an independent review that signed off, the owner's approval of its final commit, and the merge decision
+- That pull request records an independent review that signed off, the owner's approval, shown by GitHub on its final commit, and the merge decision
   (AGENTS.md, rule 6).
 - CI is green on that commit.
 - You know of every change under `.github/`, `scripts/` and `packaging/`, and to the
@@ -285,7 +285,11 @@ done when the pull request for #131 has merged and code owner review is turned o
      every pull request, release-please and Dependabot pull requests included (owner decision,
      20 December 2026, #135; AGENTS.md, rule 6). The ruleset was changed and read back that day.
      The ruleset's default extra approval for unattributed Copilot pull requests is on; this
-     repository does not use Copilot's cloud agent.
+     repository does not use Copilot's cloud agent. Updating a branch is a push. When the agent
+     updated a branch from `main` after the owner approved, GitHub kept the approval (seen on
+     #160, 20 December 2026), so no new approval was needed. GitHub may still dismiss it if the
+     update changes the pull request's own diff; if GitHub shows the pull request as needing
+     review again, the owner approves the new head.
    - `.github/CODEOWNERS` names the owner for every path (a catch-all above the listed paths), so
      the code owner review is the owner's on every pull request.
    - Dependabot security updates, secret scanning and push protection: on since 19 December 2026.
@@ -304,7 +308,7 @@ The registry checks that the npm package belongs to this server through the `mcp
 
 ## Checks before merging the release pull request
 
-- The owner has approved the release pull request's final commit on GitHub, as for every pull
+- GitHub shows the owner's approval on the release pull request's final commit, as for every pull
   request, and its branch is up to date with `main` (AGENTS.md, rule 6; step 8 above). It also
   changes `plugins/`, so that approval is the required code owner review too.
 - The owner is ready to approve the run. From the merge until npm has the new version, the
