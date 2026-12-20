@@ -248,7 +248,12 @@ jobs:
       # cosign is installed before the registry login and before any tag exists (#136): if its
       # download fails, the job stops with nothing tagged, not with tags pushed and unsigned. No
       # step between here and the signing step uses it.
+      # cosign-release is pinned (#145): the installer's default moves with the action. 3.1.6 fixes
+      # the advisories of 3 December 2026 (all four are in verification commands, not `cosign
+      # sign`). Pick a newer release only once it is at least 14 days old.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
