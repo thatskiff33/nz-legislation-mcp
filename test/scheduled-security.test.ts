@@ -21,10 +21,10 @@ import {
 const ROOT = join(import.meta.dirname, "..");
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
 
+// The first line of every job's first step. Its inputs (block mode and each job's allow-list,
+// #133) are pinned for every workflow in ./harden-runner.test.ts.
 const HARDEN_RUNNER =
-  "uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0\n" +
-  "        with:\n" +
-  "          egress-policy: audit";
+  "uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0";
 
 // The reviewed text of the three steps whose shell decides whether a check passes or a failure is
 // reported: the cosign install, the signature verification and the report. Comment lines are left
@@ -197,7 +197,8 @@ describe("scheduled security workflow", () => {
     ]);
     for (const job of all.values()) {
       expect(jobKeys(job).get("timeout-minutes")).toMatch(/^\d+$/u);
-      expect(steps(job)[0]).toBe(HARDEN_RUNNER);
+      expect(steps(job)[0]?.split("\n")[0]).toBe(HARDEN_RUNNER);
+      expect(stepInputs(steps(job)[0] ?? "")[0]).toBe("egress-policy: block");
     }
   });
 
@@ -525,7 +526,7 @@ describe("scheduled security workflow", () => {
     });
 
     it("checks nothing out and uses no action but harden-runner", () => {
-      expect(report.match(/uses: .*/gu)).toEqual([HARDEN_RUNNER.split("\n")[0]]);
+      expect(report.match(/uses: .*/gu)).toEqual([HARDEN_RUNNER]);
       expect(report).not.toMatch(/checkout|download-artifact/u);
     });
 
