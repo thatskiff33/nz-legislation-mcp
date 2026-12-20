@@ -52,6 +52,12 @@ describe("loadHttpConfig", () => {
     expect(c.rateLimitPerMinute).toBe(120);
   });
 
+  it("accepts port 0 (any free port) without OAuth", () => {
+    const c = loadHttpConfig({ [HTTP_ENV.port]: "0" });
+    expect(c.port).toBe(0);
+    expect(c.oauth).toBeUndefined();
+  });
+
   it("reads the at+jwt requirement", () => {
     expect(loadHttpConfig({ ...remote, [HTTP_ENV.requireAtJwt]: "true" }).oauth?.requireAtJwt).toBe(
       true,
@@ -129,7 +135,12 @@ describe("loadHttpConfig", () => {
       { [HTTP_ENV.issuer]: "https://auth.example.com/", [HTTP_ENV.allowedSubjects]: "u" },
       "is required with OAuth (it is the token audience)",
     ],
-    [{ [HTTP_ENV.port]: "70000" }, "must be a port number"],
+    [{ [HTTP_ENV.port]: "70000" }, "must be a port number (0-65535)"],
+    [{ [HTTP_ENV.port]: "-1" }, "must be a port number (0-65535)"],
+    [
+      { ...remote, [HTTP_ENV.port]: "0" },
+      `${HTTP_ENV.port}=0 (any free port) works only without OAuth`,
+    ],
     [{ [HTTP_ENV.rateLimit]: "0" }, "must be 1 to 10000"],
   ])("reports %j", (env, message) => {
     expect(problems(env)).toContain(message);

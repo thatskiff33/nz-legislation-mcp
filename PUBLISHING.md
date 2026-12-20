@@ -36,26 +36,42 @@ leaves GitHub. The merge does make the Git tag public and moves the Claude Code 
      the Claude Desktop bundle from it with the standard `zip` command: no third-party tool runs
      in a release. It cannot change what npm publishes: tampering with the tarball artifact fails
      the checksum check and stops the release.
-   - The publishing jobs use the `release` environment: `npm` and `bundle` in `release.yml`,
-     and in `container.yml` the two `build` jobs (one for each architecture) and `merge`. Each
+   - The publishing jobs use the `release` environment: `npm`, `bundle` and `sign` in
+     `release.yml`, and in `container.yml` the two `build` jobs (one for each architecture) and `merge`. Each
      waits there for the owner's approval and the 30-minute timer, and publishes nothing until
      both have passed (see "Approving the release run"). `merge` starts only when both builds
      have finished, so it reaches the gate after the others. Cancelling the workflow run, or
      rejecting the approval, while a job waits stops that job before it publishes. The npm and
      bundle jobs install nothing, run no project tooling, and verify every file against the
-     job-output checksums before using it:
+     job-output checksums before using it (the sign job verifies them too, and installs only
+     cosign):
      - npm: publishes the checked tarball with provenance, using trusted publishing (no npm
        token is stored).
      - Claude Desktop bundle: attached to the draft GitHub release with SHA-256 checksums.
+     - Signatures (#164): `sign` checks the bundle and the tarball against the job outputs and
+       writes `SHA256SUMS` exactly as the bundle job does. It installs cosign 3.1.6 from its
+       GitHub release (checked against a pinned SHA-256), signs the bundle and `SHA256SUMS` with
+       cosign (keyless, as `release.yml` on `main`), and checks each signature straight away.
+       It then attests their SLSA build provenance with `actions/attest`, which stores the
+       attestation in GitHub's attestation store. It is the only job with `attestations: write`,
+       and it cannot write to the release (`contents: read`): it hands
+       `nz-legislation-mcp.mcpb.sigstore.json`, `SHA256SUMS.sigstore.json` and
+       `nz-legislation-mcp.intoto.jsonl` to `publish-release` as an artifact, with their SHA-256
+       as job outputs. Signing writes to Sigstore's public transparency log and to GitHub's
+       attestation store, and neither can be undone, so it waits for the same approval.
      - Container: each architecture (`linux/amd64`, `linux/arm64`) is built from the release tag
        on its own native runner (inside BuildKit, without access to the publishing credentials),
        scanned, and pushed by digest with an SBOM and provenance. This is a second build and a
        second scan: the images `container-scan` built are not kept, so the image that is pushed
-       is scanned just before its push. A merge job then installs cosign, tags the
-       multi-architecture image on `ghcr.io/thatskiff33/nz-legislation-mcp` and signs it with
-       cosign (keyless). The digests are printed in the job summaries.
-4. `publish-release` publishes the draft GitHub release once npm, the bundle and the container
-   have all succeeded. It does not use the `release` environment itself.
+       is scanned just before its push. A merge job then installs cosign (pinned to 3.1.6), tags
+       the multi-architecture image on `ghcr.io/thatskiff33/nz-legislation-mcp` and signs it with
+       cosign (keyless). It takes the two digests from the build jobs' outputs, which a later job
+       cannot change, and stops before tagging unless both are set and the digest files the builds
+       uploaded name exactly those two (#145). The digests are printed in the job summaries.
+4. `publish-release` runs once npm, the bundle, the signatures and the container have all
+   succeeded. It checks the three signature and provenance files against the `sign` job's
+   outputs, attaches them to the draft, and then publishes it. They are attached first because a
+   published release is immutable. It does not use the `release` environment itself.
 5. After npm has the new version, publish to the MCP Registry by hand (see below).
 
 The Claude Code plugin is served straight from this repository, so it updates when `main`
@@ -74,7 +90,7 @@ Before approving, check:
 - The run is the `Release` workflow on `main` for the release pull request's merge commit, and
   the waiting jobs are the publishing jobs named in step 3.
 - The tag points at that merge commit.
-- That pull request records an independent review that signed off, and the merge decision
+- That pull request records an independent review that signed off, the owner's approval, shown by GitHub on its final commit, and the merge decision
   (AGENTS.md, rule 6).
 - CI is green on that commit.
 - You know of every change under `.github/`, `scripts/` and `packaging/`, and to the
@@ -111,11 +127,15 @@ Every job in `release.yml` and `container.yml` starts with harden-runner in bloc
 refuses outbound traffic to any host not on that job's own list (`allowed-endpoints` in the
 workflow; the reviewed lists are in `test/harden-runner.test.ts`). The lists were built from the
 hosts the 1.1.0 release run (20 December 2026), earlier release runs and pull request runs of the
-container scan recorded in audit mode. A refused host is logged as `domain not allowed: <host>` in
-harden-runner's post step. The job fails only if the step that needed the host fails.
-harden-runner always allows GitHub's own hosts, and it fails open (the job runs with no restriction) if StepSecurity
-reports it unavailable, its agent fails its checksum, or a listed host cannot be resolved when it
-starts (see `docs/threat-model.md`, residual risks).
+container scan recorded in audit mode. Two parts are inferred from #168's source and review
+instead, not proved by a log, and 1.1.1 is their first run: the `sign` job's list (GitHub's
+release downloads for cosign; Sigstore's TUF, Fulcio, Rekor and timestamp hosts; GitHub's
+attestation API), and `uploads.github.com` in `publish-release`, which attaches the signature
+files. A refused host is logged as `domain not allowed: <host>` in harden-runner's post step. The
+job fails only if the step that needed the host fails. harden-runner always allows GitHub's own
+hosts, and it fails open (the job runs with no restriction) if StepSecurity reports it
+unavailable, its agent fails its checksum, or a listed host cannot be resolved when it starts (see
+`docs/threat-model.md`, residual risks).
 
 The first release after #153 merged is the first under block mode. The release jobs only run in a
 release, so their lists could not be tested on a pull request (only container.yml's `scan` job,
@@ -129,13 +149,13 @@ which runs the same build and scan steps, was). Before approving that release ru
    release, fix the list on `main`, and release again (the first case under "If a release fails
    part-way").
 3. After approving, check the post step of each publishing job (`npm`, `bundle`, both `build`
-   jobs, `merge`, `publish-release`) for `domain not allowed` lines, even if the job passed, and
+   jobs, `merge`, `sign`, `publish-release`) for `domain not allowed` lines, even if the job passed, and
    that the agent did not revert: the post step must not contain `Error resolving allowed domain`,
    and must contain `Allowed domains:`. Record the result on #153.
 
 ## If a release fails part-way
 
-The GitHub release stays a draft until npm, the bundle and the container are all out, so no
+The GitHub release stays a draft until npm, the bundle, the signatures and the container are all out, so no
 half-finished GitHub release is shown. npm, the bundle and the container wait for the bundle
 build and for `container-scan`, so a failed build, bundle or container scan stops everything
 before anything is published.
@@ -158,6 +178,9 @@ do. So check the draft's assets before publishing it: after that, a wrong asset 
 version. v1.0.1 and v1.0.2 were published before the setting and are not immutable (read 20
 December 2026).
 
+A run that reached `sign` leaves its signatures in Sigstore's log and its attestation in
+GitHub's store, even if the draft is deleted; a re-run adds another.
+
 The publishing jobs do not all start together (the container `merge` job waits for both builds,
 then on the `release` environment in its turn), so a cancelled run may have published some jobs
 already. Use the second case below if npm published, even if another job failed or was
@@ -179,17 +202,44 @@ release, so that every later job is skipped, but this has not been tested.
     `--cleanup-tag`), fix the problem on `main`, and release again. The next release pull
     request is for the next version; the failed version number is skipped.
 - **npm published, but a later job failed or was cancelled:** npm versions cannot be reused.
-  Re-run the failed jobs from the workflow run; the bundle upload replaces any partly uploaded assets.
+  Re-run the failed jobs from the workflow run; the bundle and signature uploads replace any
+  partly uploaded assets. The signatures can only be made by the release workflow on `main`, so
+  re-run `sign` rather than signing by hand.
   - If a re-run is not possible, download the `npm-tarball` and `desktop-bundle` artifacts from
     the run.
   - Check each file against the SHA-256 printed in the `pack` and `bundle-build` job summaries.
   - Write `SHA256SUMS` for the two files, attach the bundle and `SHA256SUMS` to the draft, then
-    publish it (`gh release edit <tag> --draft=false`).
+    publish it (`gh release edit <tag> --draft=false`). If `sign` did not finish, that release
+    has no signature or provenance files; say so in its release notes. If it did, use the
+    `SHA256SUMS` the bundle job attached if it is on the draft; otherwise write it exactly as the
+    job does, tarball line first, after setting the three variables from the `pack` and
+    `bundle-build` job summaries:
+
+    ```sh
+    tarball_name=...   # the tarball's file name, from the pack job summary
+    tarball_sha=...    # its SHA-256, from the pack job summary
+    bundle_sha=...     # the bundle's SHA-256, from the bundle-build job summary
+    printf '%s  %s\n' "$tarball_sha" "$tarball_name" "$bundle_sha" nz-legislation-mcp.mcpb > SHA256SUMS
+    ```
+
+    Download `release-signatures`, check each file against the SHA-256 in the sign job's
+    summary, then run the README's `cosign verify-blob` for both files and
+    `gh attestation verify … --bundle nz-legislation-mcp.intoto.jsonl`. Attach the three files
+    only if every check passes; otherwise publish without them and say so in the release notes.
 - **A container build failed, or the merge was cancelled:** the image built by any finished leg
   is already in the registry by digest, but untagged and unsigned, so nothing points users at it.
-  Re-run the failed jobs (each leg replaces its digest record; the merge checks there are exactly
-  two). If the release is abandoned, delete the untagged versions from the package's page on
-  GitHub.
+  Re-run the failed jobs (each leg replaces its digest record). The merge signs only the digests
+  in the build jobs' outputs and checks the records against them. GitHub's documentation does not
+  say how a re-run leg's output combines with the output the other leg kept from the earlier
+  attempt, so after a re-run of one leg the merge may stop with `No amd64 digest from build` (or
+  arm64), or with `The digest files do not match the build jobs' outputs`, before it tags
+  anything. If it does, re-running single jobs will not help: each re-run is a new attempt, and the
+  job not re-run keeps its output from the attempt before. Treat that version as having no image
+  (as for 1.0.2): delete the untagged versions, fix on `main` and release again. With
+  `fail-fast`, a leg still running when the other fails is cancelled, so "Re-run failed jobs" then
+  re-runs both legs in one attempt. The problem arises only when one leg had already finished. If
+  the release is abandoned, delete the untagged versions
+  from the package's page on GitHub.
   - The scan inside a container build can still fail after `container-scan` passed in the same
     run, for example on a finding added to Trivy's vulnerability database during the wait (the
     publishing scan downloads the database again after the wait). npm and the bundle may then
@@ -328,14 +378,29 @@ done when the pull request for #131 has merged and code owner review is turned o
      `.cursor/`; at the root, `.cursorrules`, CONTRIBUTING.md, PUBLISHING.md, `.github/`,
      `.claude-plugin/`, `plugins/` and `packaging/`. A pull request that changes any of them, the release pull
      request included (it changes `plugins/`), cannot merge without the owner's approving
-     review. The required number of approving reviews stays 0, so other pull requests need
-     none, and an approval is dismissed when a new commit is pushed. GitHub's documentation
-     (read 20 December 2026) does not say either way how code owner review behaves when that
-     number is 0. Confirm it with a read-only check while a release pull request that changes
-     `plugins/` is open (release pull request #121 was open on 20 December 2026), or in general
-     on the first pull request that touches a code-owned path, before the owner approves it:
-     `gh pr view 121 -R thatskiff33/nz-legislation-mcp --json reviewDecision,mergeStateStatus`
-     (with that pull request's number) should show `REVIEW_REQUIRED` and `BLOCKED`.
+     review. Until 20 December 2026 the required number of approving reviews was 0, so other
+     pull requests needed none (see the next item). An approval is dismissed when a new commit
+     is pushed. GitHub's documentation (read 20 December 2026) did not say either way how code
+     owner review behaves when that number is 0. On release pull request #121, on 20 December
+     2026, with 0 approvals required, `reviewDecision` was empty and the merge state was
+     `BLOCKED` until the owner's code owner review. Now that 1 approval is required,
+     `gh pr view <number> -R thatskiff33/nz-legislation-mcp --json reviewDecision,mergeStateStatus`
+     should show `REVIEW_REQUIRED` and `BLOCKED` on an open pull request until the owner
+     approves it.
+   - Approval of every pull request: since 20 December 2026 the `main` ruleset (`protect-main`)
+     requires 1 approving review on every pull request, approval of the most recent reviewable push by
+     someone other than the pusher, and resolved review threads. Its 8 required status checks
+     are strict, so a branch must be up to date with `main` before it merges. The owner approves
+     every pull request, release-please and Dependabot pull requests included (owner decision,
+     20 December 2026, #135; AGENTS.md, rule 6). The ruleset was changed and read back that day.
+     The ruleset's default extra approval for unattributed Copilot pull requests is on; this
+     repository does not use Copilot's cloud agent. Updating a branch is a push. When the agent
+     updated a branch from `main` after the owner approved, GitHub kept the approval (seen on
+     #160, 20 December 2026), so no new approval was needed. GitHub may still dismiss it if the
+     update changes the pull request's own diff; if GitHub shows the pull request as needing
+     review again, the owner approves the new head.
+   - `.github/CODEOWNERS` names the owner for every path (a catch-all above the listed paths), so
+     the code owner review is the owner's on every pull request.
    - Dependabot security updates, secret scanning and push protection: on since 19 December 2026.
 
 ## MCP Registry (manual, after npm)
@@ -352,8 +417,9 @@ The registry checks that the npm package belongs to this server through the `mcp
 
 ## Checks before merging the release pull request
 
-- The owner has approved the release pull request on GitHub. It changes `plugins/`, so the
-  `main` ruleset requires that approval (step 8 above).
+- GitHub shows the owner's approval on the release pull request's final commit, as for every pull
+  request, and its branch is up to date with `main` (AGENTS.md, rule 6; step 8 above). It also
+  changes `plugins/`, so that approval is the required code owner review too.
 - The owner is ready to approve the run. From the merge until npm has the new version, the
   plugin on `main` pins a version that npm does not have, so do not merge and leave the run
   waiting.

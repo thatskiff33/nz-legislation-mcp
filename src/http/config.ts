@@ -45,6 +45,7 @@ interface OAuthConfig {
 
 export interface HttpConfig {
   readonly host: string;
+  /** 0 asks the system for any free port (loopback without OAuth only; used by tests). */
   readonly port: number;
   /** Public URL of the MCP endpoint, e.g. https://mcp.example.com/mcp. */
   readonly resourceUrl: URL;
@@ -134,9 +135,9 @@ export function loadHttpConfig(env: Env): HttpConfig {
   const port = boundedInt(
     get(HTTP_ENV.port),
     8080,
-    1,
+    0,
     65_535,
-    `${HTTP_ENV.port} must be a port number (1-65535).`,
+    `${HTTP_ENV.port} must be a port number (0-65535).`,
     problems,
   );
   const rateLimitPerMinute = boundedInt(
@@ -186,6 +187,10 @@ export function loadHttpConfig(env: Env): HttpConfig {
       jwksValue === undefined ? undefined : parseUrl(jwksValue, HTTP_ENV.jwksUrl, problems);
     if (jwksUrl !== undefined && jwksUrl.protocol !== "https:" && !isLoopback(jwksUrl.hostname)) {
       problems.push(`${HTTP_ENV.jwksUrl} must use https.`);
+    }
+    // With port 0 the system picks the port, so no URL set before start-up can match it.
+    if (port === 0) {
+      problems.push(`${HTTP_ENV.port}=0 (any free port) works only without OAuth.`);
     }
     const allowedSubjects = list(get(HTTP_ENV.allowedSubjects));
     if (allowedSubjects.length === 0) {

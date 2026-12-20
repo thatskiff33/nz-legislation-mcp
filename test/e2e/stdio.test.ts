@@ -90,26 +90,47 @@ describe("stdio binary", () => {
 
 describe("http binary", () => {
   it("serves MCP over HTTP on loopback", async () => {
-    const port = 40_000 + Math.floor(Math.random() * 20_000);
+    // Port 0: the system picks a free port, and the server reports it in its "listening" log
+    // line on stderr (stdout is reserved for MCP). A random fixed port could already be in use
+    // (#167).
     const child = spawn(process.execPath, [CLI, "http"], {
       env: {
         LEGISLATION_NZ_API_KEY: DUMMY_KEY,
-        LEGISLATION_NZ_HTTP_PORT: String(port),
+        LEGISLATION_NZ_HTTP_PORT: "0",
         PATH: process.env["PATH"] ?? "",
       },
       stdio: ["ignore", "ignore", "pipe"],
     });
     try {
-      await new Promise<void>((resolve, reject) => {
+      const port = await new Promise<number>((resolve, reject) => {
         let log = "";
-        child.stderr.on("data", (d: Buffer) => {
-          log += d.toString();
-          if (log.includes('"message":"listening"')) resolve();
+        // Fail before the test's own 30 s timeout, so the finally below still stops the server.
+        const timer = setTimeout(() => {
+          reject(new Error(`no valid "listening" line within 20 s: ${log}`));
+        }, 20_000);
+        child.stderr.setEncoding("utf8");
+        child.stderr.on("data", (d: string) => {
+          log += d;
+          // Only whole lines: a chunk can end part-way through one.
+          for (const line of log.split("\n").slice(0, -1)) {
+            if (!line.includes('"message":"listening"')) continue;
+            let address: string;
+            try {
+              ({ address } = JSON.parse(line) as { address: string });
+            } catch {
+              continue; // a malformed line is skipped; the timer above fails the test if none is valid
+            }
+            clearTimeout(timer);
+            resolve(Number(new URL(address).port));
+            return;
+          }
         });
         child.on("exit", (code) => {
+          clearTimeout(timer);
           reject(new Error(`exited ${String(code)}: ${log}`));
         });
       });
+      expect(port).toBeGreaterThan(0);
       const client = new Client({ name: "e2e-http", version: "0.0.0" });
       await client.connect(
         new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(port)}/mcp`)),

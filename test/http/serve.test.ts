@@ -28,6 +28,14 @@ const metadata =
       { status: 200 },
     );
 
+/** A stand-in for a listening server: `port` is the one it reports as bound. */
+function fakeServer(close: () => void, port = 8080): Server {
+  return {
+    close,
+    address: () => ({ address: "127.0.0.1", family: "IPv4", port }),
+  } as unknown as Server;
+}
+
 function io(
   env: Record<string, string>,
   fetchFn: typeof fetch = fakeFetch().fn,
@@ -38,8 +46,7 @@ function io(
   const rejections: ((r: unknown) => void)[] = [];
   const close = vi.fn();
   const listen =
-    listenImpl ??
-    (vi.fn(() => Promise.resolve({ close } as unknown as Server)) satisfies HttpIo["listen"]);
+    listenImpl ?? (vi.fn(() => Promise.resolve(fakeServer(close))) satisfies HttpIo["listen"]);
   const value: HttpIo = {
     env,
     stderr: (t) => stderr.push(t),
@@ -62,7 +69,7 @@ async function startWithKeySet(jwks: URL) {
   let handler: Parameters<HttpIo["listen"]>[0] | undefined;
   const listen: HttpIo["listen"] = (h) => {
     handler = h;
-    return Promise.resolve({ close: vi.fn() } as unknown as Server);
+    return Promise.resolve(fakeServer(vi.fn()));
   };
   const t = io(remote, fakeFetch(metadata({ jwks_uri: jwks.href })).fn, listen);
   expect(await serveHttp(t.value)).toBeUndefined();
@@ -137,7 +144,7 @@ describe("serveHttp", () => {
     let handler: Parameters<HttpIo["listen"]>[0] | undefined;
     const listen: HttpIo["listen"] = (h) => {
       handler = h;
-      return Promise.resolve({ close: vi.fn() } as unknown as Server);
+      return Promise.resolve(fakeServer(vi.fn()));
     };
     const t = io(remote, fakeFetch(metadata()).fn, listen);
     expect(await serveHttp(t.value)).toBeUndefined();
@@ -295,6 +302,48 @@ describe("serveHttp", () => {
     expect(await serveHttp(t.value)).toBeUndefined();
     expect(t.stderr.join("")).toContain("no authentication");
     expect(t.stderr.join("")).toContain("shared machine");
+  });
+
+  it("logs the port the system chose when asked for any free port", async () => {
+    const t = io(
+      { LEGISLATION_NZ_API_KEY: DUMMY_KEY, LEGISLATION_NZ_HTTP_PORT: "0" },
+      fakeFetch().fn,
+      () => Promise.resolve(fakeServer(vi.fn(), 43_210)),
+    );
+    expect(await serveHttp(t.value)).toBeUndefined();
+    const logged = t.stderr.join("");
+    expect(logged).toContain('"address":"http://127.0.0.1:43210/mcp"');
+    expect(logged).toContain('"publicUrl":"http://localhost:43210/mcp"');
+    expect(logged).not.toContain(DUMMY_KEY);
+  });
+
+  it("keeps a configured public URL in the listening line", async () => {
+    const t = io(
+      {
+        LEGISLATION_NZ_API_KEY: DUMMY_KEY,
+        LEGISLATION_NZ_HTTP_PORT: "0",
+        LEGISLATION_NZ_PUBLIC_URL: "http://localhost:9000/mcp",
+      },
+      fakeFetch().fn,
+      () => Promise.resolve(fakeServer(vi.fn(), 43_210)),
+    );
+    expect(await serveHttp(t.value)).toBeUndefined();
+    expect(t.stderr.join("")).toContain('"publicUrl":"http://localhost:9000/mcp"');
+  });
+
+  it("logs a configured public URL as set when the port is fixed", async () => {
+    const t = io({
+      LEGISLATION_NZ_API_KEY: DUMMY_KEY,
+      LEGISLATION_NZ_PUBLIC_URL: "http://localhost:0/mcp",
+    });
+    expect(await serveHttp(t.value)).toBeUndefined();
+    expect(t.stderr.join("")).toContain('"publicUrl":"http://localhost:0/mcp"');
+  });
+
+  it("brackets an IPv6 host in the listening address", async () => {
+    const t = io({ LEGISLATION_NZ_API_KEY: DUMMY_KEY, LEGISLATION_NZ_HTTP_HOST: "::1" });
+    expect(await serveHttp(t.value)).toBeUndefined();
+    expect(t.stderr.join("")).toContain('"address":"http://[::1]:8080/mcp"');
   });
 
   it("reports a port that cannot be bound", async () => {

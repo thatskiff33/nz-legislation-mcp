@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runLines } from "./workflow.js";
+import { commands, jobKeys, jobs, nested, runLines, stepInputs, steps } from "./workflow.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
@@ -86,6 +86,99 @@ describe("container workflow", () => {
     for (const { line, text } of runLines(workflow)) {
       expect(text, `line ${String(line)}`).not.toContain("${{");
     }
+  });
+
+  describe("the digests merge tags and signs (#145)", () => {
+    const job = (name: string): string => {
+      const text = jobs(workflow).get(name);
+      if (text === undefined) throw new Error(`container.yml has no job "${name}"`);
+      return text;
+    };
+    const build = job("build");
+    const merge = job("merge");
+    /** The one step of a job whose first line starts with the given text. */
+    const step = (body: string, first: string): string => {
+      const found = steps(body).filter((text) => (text.split("\n")[0] ?? "").startsWith(first));
+      if (found.length !== 1) throw new Error(`expected one step "${first}"`);
+      return String(found[0]);
+    };
+    const mergeStep = step(merge, "id: merge");
+    /** A step's shell lines, trimmed, without blank or comment lines (comments may change). */
+    const shell = (text: string): string[] =>
+      runLines(`        ${text}`)
+        .map(({ text: line }) => line.trim())
+        .filter((line) => line !== "" && line !== "|" && !line.startsWith("#"));
+
+    it("has each build leg set only its own architecture's output", () => {
+      // GitHub combines a matrix's outputs from every leg, in no set order, and does not set an
+      // empty output, so one leg's empty value cannot overwrite the other leg's digest.
+      expect(jobKeys(build).get("outputs")).toBe("");
+      expect(nested(build, "outputs", 4)).toEqual([
+        "      digest-amd64: ${{ matrix.arch == 'amd64' && steps.build.outputs.digest || '' }}",
+        "      digest-arm64: ${{ matrix.arch == 'arm64' && steps.build.outputs.digest || '' }}",
+      ]);
+      // Exactly those two legs, so each output has one leg that sets it.
+      expect(commands(build).match(/^ +- arch: .*$/gmu)).toEqual([
+        "          - arch: amd64",
+        "          - arch: arm64",
+      ]);
+      // The step the outputs read is the push by digest.
+      expect(step(build, "id: build")).toMatch(/^id: build\n {8}name: Push by digest/u);
+    });
+
+    it("reads the outputs only through the merge step's env", () => {
+      expect(nested(`        ${mergeStep}`, "env", 8)).toEqual([
+        "          DIGEST_AMD64: ${{ needs.build.outputs.digest-amd64 }}",
+        "          DIGEST_ARM64: ${{ needs.build.outputs.digest-arm64 }}",
+        "          TAGS: ${{ steps.meta.outputs.tags }}",
+        "          VERSION: ${{ steps.meta.outputs.version }}",
+      ]);
+      // Nowhere else in the workflow: not in a run step, an input or another env.
+      expect(commands(workflow).match(/needs\.build\.outputs/gu)).toHaveLength(2);
+    });
+
+    it("checks both outputs, and the digest files against them, before tagging", () => {
+      const lines = shell(mergeStep);
+      // The step starts with these checks, in this order, before it uses any digest.
+      expect(lines.slice(0, 9)).toEqual([
+        '[[ "$DIGEST_AMD64" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No amd64 digest from build" >&2; exit 1; }',
+        '[[ "$DIGEST_ARM64" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No arm64 digest from build" >&2; exit 1; }',
+        '[[ "$DIGEST_AMD64" != "$DIGEST_ARM64" ]] || { echo "Both builds report one digest" >&2; exit 1; }',
+        '[[ -f "${DIGEST_AMD64#sha256:}" && -f "${DIGEST_ARM64#sha256:}" \\',
+        '&& "$(find . -mindepth 1 -maxdepth 1 -printf x)" == xx ]] || {',
+        `echo "The digest files do not match the build jobs' outputs; not signing." >&2`,
+        "exit 1",
+        "}",
+        'sources=("$IMAGE@$DIGEST_AMD64" "$IMAGE@$DIGEST_ARM64")',
+      ]);
+      // Those two are the only images merged: nothing else sets or adds to the list, and nothing
+      // reads the file names for use.
+      const rest = lines.slice(9).join("\n");
+      expect(rest).not.toMatch(/\bsources\+?=|\(\*\)|\bfind\b|\bls\b/u);
+      // After it is built, the list is only read: its two reads are the only uses of the name.
+      expect(rest.match(/\bsources\b/gu)).toHaveLength(2);
+      expect(rest.match(/"\$\{sources\[@\]\}"/gu)).toHaveLength(2);
+      expect(rest.match(/imagetools create/gu)).toHaveLength(1);
+      expect(rest).toContain('docker buildx imagetools create "${tags[@]}" "${sources[@]}"');
+      // The files checked are the build legs' artifacts, downloaded where the step runs.
+      expect(mergeStep).toContain("\n        working-directory: ${{ runner.temp }}/digests\n");
+      expect(stepInputs(step(merge, "uses: actions/download-artifact@"))).toEqual([
+        "pattern: digests-*",
+        "merge-multiple: true",
+        "path: ${{ runner.temp }}/digests",
+      ]);
+    });
+
+    it("signs with a pinned cosign of at least 3.1.6", () => {
+      // 3.1.6 fixes the cosign advisories of 3 December 2026. The installer's default version
+      // moves with the action, so the version is pinned here.
+      const inputs = stepInputs(step(merge, "uses: sigstore/cosign-installer@"));
+      expect(inputs).toHaveLength(1);
+      const version = /^cosign-release: v3\.(\d+)\.(\d+)$/u.exec(inputs[0] ?? "");
+      expect(version, inputs[0]).not.toBeNull();
+      const [minor, patch] = [Number(version?.[1]), Number(version?.[2])];
+      expect(minor > 1 || (minor === 1 && patch >= 6), inputs[0]).toBe(true);
+    });
   });
 });
 

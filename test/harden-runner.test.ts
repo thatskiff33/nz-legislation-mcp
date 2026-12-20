@@ -54,7 +54,7 @@ const ALLOWED: Readonly<Record<string, Readonly<Record<string, readonly string[]
       "ghcr.io:443",
       "github.com:443",
       "pkg-containers.githubusercontent.com:443",
-      // cosign-installer's public key download, once cosign-release is pinned (#145).
+      // cosign-installer's public key download, with cosign-release pinned (#145).
       "raw.githubusercontent.com:443",
       "rekor.sigstore.dev:443",
       "release-assets.githubusercontent.com:443",
@@ -86,7 +86,17 @@ const ALLOWED: Readonly<Record<string, Readonly<Record<string, readonly string[]
     "container-scan": IMAGE_SCAN,
     npm: ["fulcio.sigstore.dev:443", "registry.npmjs.org:443", "rekor.sigstore.dev:443"],
     bundle: ["api.github.com:443", "uploads.github.com:443"],
-    "publish-release": ["api.github.com:443"],
+    // Inferred from #168's source and review; 1.1.1 is the first release to run them.
+    sign: [
+      "api.github.com:443",
+      "fulcio.sigstore.dev:443",
+      "github.com:443",
+      "rekor.sigstore.dev:443",
+      "release-assets.githubusercontent.com:443",
+      "timestamp.sigstore.dev:443",
+      "tuf-repo-cdn.sigstore.dev:443",
+    ],
+    "publish-release": ["api.github.com:443", "uploads.github.com:443"],
   },
   "scheduled-security.yml": {
     audit: NPM,
