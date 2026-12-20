@@ -78,9 +78,14 @@ describe("listen", () => {
     const released = new Promise<void>((resolve) => {
       cancelled = resolve;
     });
+    let received!: () => void;
+    const arrived = new Promise<void>((resolve) => {
+      received = resolve;
+    });
     server = await listen(
-      () =>
-        Promise.resolve(
+      () => {
+        received();
+        return Promise.resolve(
           new Response(
             new ReadableStream({
               // An endless body: only a cancel ends it.
@@ -92,15 +97,18 @@ describe("listen", () => {
               },
             }),
           ),
-        ),
+        );
+      },
       { host: "127.0.0.1", port: 0, logger: silentLogger },
     );
-    // A raw client that sends a request, never reads, then goes away.
+    // A raw client that sends a request, never reads, then goes away. It goes only once the handler
+    // has its request: a real timer instead could run out on a busy machine before the request was
+    // even sent, and then no response would start and nothing would be released.
     const { port } = server.address() as AddressInfo;
     const socket = connect(port, "127.0.0.1");
     socket.pause();
     socket.write("GET /stall HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await arrived;
     socket.destroy();
     await released; // would hang (test timeout) if the writer waited for "drain" for ever
   });
