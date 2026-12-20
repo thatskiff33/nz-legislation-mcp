@@ -3,6 +3,7 @@
  * verifier, listener and graceful shutdown.
  */
 import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { OAuthMetadata } from "@modelcontextprotocol/server";
 import { ConfigError } from "../config.js";
 import { buildDeps, type MainIo } from "../main.js";
@@ -93,9 +94,16 @@ export async function serveHttp(io: HttpIo): Promise<number | undefined> {
       `Could not listen on ${config.host}:${String(config.port)} (${(error as Error).message}).`,
     );
   }
+  // The port actually bound, which differs from config.port when that is 0 (any free port).
+  // Tests read it from this line, so keep the message and field names stable.
+  const { port } = server.address() as AddressInfo;
+  const publicUrl = new URL(config.resourceUrl);
+  if (config.port === 0 && publicUrl.port === "0") publicUrl.port = String(port);
+  // An IPv6 host needs brackets in a URL (http://[::1]:8080/mcp).
+  const host = config.host.includes(":") ? `[${config.host}]` : config.host;
   logger.info("listening", {
-    address: `http://${config.host}:${String(config.port)}${MCP_PATH}`,
-    publicUrl: config.resourceUrl.href,
+    address: `http://${host}:${String(port)}${MCP_PATH}`,
+    publicUrl: publicUrl.href,
     oauth: auth !== undefined,
   });
   if (auth === undefined) {
