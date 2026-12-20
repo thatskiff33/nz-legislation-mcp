@@ -17,7 +17,7 @@ import { cachedDeps, deps, signal, testClock, versionsPage } from "./harness.js"
 
 // The note on every text result, pinned word for word so it cannot change or be dropped unseen (#157).
 const TEXT_SOURCE_NOTE_TEXT =
-  "Text extracted from the official XML on legislation.govt.nz. Formatting is simplified (tables as rows, graphics omitted); check the official version on legislation.govt.nz for the exact layout and any graphics.";
+  'Text extracted from the official XML on legislation.govt.nz. Formatting is simplified (tables as rows, graphics omitted). Not included: the "Defined in this Act" lists, "Compare" notes and editorial notes. Check the official version on legislation.govt.nz for the exact layout, any graphics and these notes.';
 
 const WORK = "act_public_1976_33";
 const V2014 = `${WORK}_en_2014-01-01`;
@@ -1229,7 +1229,7 @@ describe("cached text says when it was fetched, and refresh replaces it", () => 
       "total_chars is the same on every page of one reading: if it changes between pages, the text has changed, so start again from offset 0.",
     );
     expect(getProvisionText.description).toContain(
-      `(or raise max_chars for very long provisions such as definitions sections). ${SAME_TOTAL_HINT}`,
+      `so all pages come from one version and provision. For the meaning of a defined term, use get_definition instead of reading a definitions section. ${SAME_TOTAL_HINT}`,
     );
     expect(getProvisionText.outputSchema.shape.continue_with.description).toContain(
       `Null at the end. ${SAME_TOTAL_HINT}`,

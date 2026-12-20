@@ -632,7 +632,7 @@ describe("HTTP app on loopback without OAuth", () => {
     });
     const client = new Client({ name: "local", version: "0" });
     await client.connect(transport);
-    expect((await client.listTools()).tools.length).toBe(7);
+    expect((await client.listTools()).tools.length).toBe(8);
     await client.close();
     expect(
       (

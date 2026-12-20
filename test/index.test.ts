@@ -13,6 +13,7 @@ describe("package entry", () => {
       "list_versions",
       "get_table_of_contents",
       "get_provision_text",
+      "get_definition",
       "compare_versions",
       "get_api_quota",
     ]);

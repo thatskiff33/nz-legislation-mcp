@@ -19,7 +19,8 @@
  */
 import sax from "sax";
 import { xmlErrors } from "../api/errors.js";
-import { safeCut, wellFormed } from "./slice.js";
+import { asWritten, openingWords, type Pointer } from "./definitions.js";
+import { CONTROL, INVISIBLE, safeCut, wellFormed } from "./slice.js";
 
 type OutlineKind = "part" | "subpart" | "crosshead" | "section" | "schedule";
 
@@ -84,6 +85,31 @@ export type MatchedEntry = OutlineEntry & {
 export interface Match {
   readonly entry: MatchedEntry;
   readonly text: string;
+}
+
+/** One definition paragraph (`<def-para>`), read whole by {@link readDefinitions}. */
+export interface DefinitionEntry {
+  /** The paragraph's own `id`, as the XML gives it. */
+  readonly id: string | null;
+  /** Its headwords (usually one), as written. Empty if its first text has no `<def-term>`. */
+  readonly headwords: readonly string[];
+  readonly qualifier: string | null;
+  readonly pointer: Pointer | null;
+  /** The text that leads in to the paragraph, e.g. "In this Act, unless the context ...". */
+  readonly leadIn: string | null;
+  /** The paragraph rendered as get_provision_text renders it inside its provision. */
+  readonly text: string;
+  /** True if the paragraph, or anything it sits in, is marked repealed. */
+  readonly repealed: boolean;
+  /** The provision (or schedule, part or subpart) it sits in, or null if none. */
+  readonly provision: MatchedEntry | null;
+}
+
+export interface DefinitionsResult {
+  readonly title: string;
+  readonly definitions: readonly DefinitionEntry[];
+  /** True if the XML stopped being readable part-way; what was read before then is kept. */
+  readonly incomplete: boolean;
 }
 
 export interface ReadResult {
@@ -230,16 +256,6 @@ const LABELLED = new Set([
   "item",
 ]);
 
-// eslint-disable-next-line no-control-regex -- removing control characters is the purpose
-const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/gu;
-
-/**
- * Zero-width and byte-order-mark characters (U+FEFF appears inside some citations), and
- * bidirectional embedding, override and isolate controls, which could make displayed text read
- * differently from its characters.
- */
-const INVISIBLE = /[\u200B-\u200D\u2060\uFEFF\u202A-\u202E\u2066-\u2069]/gu;
-
 /** Punctuation that ends or continues the current line rather than starting new words. */
 const CLOSING_PUNCTUATION = /^[.,;:!?)\]}”’–—-]/u;
 
@@ -361,6 +377,94 @@ class TextWriter {
   }
 }
 
+/** What the rendering rules write to: a {@link TextWriter}, or a {@link Tee} of two. */
+type Writer = Pick<
+  TextWriter,
+  "onlyLabel" | "newline" | "breakBeforeText" | "append" | "mark" | "write" | "label"
+>;
+
+/**
+ * Writes everything to two writers: the enclosing definition's, and a definition nested inside
+ * it, whose lines start `base` levels less indented. Each nested definition is then rendered
+ * exactly as it is within the enclosing one.
+ */
+class Tee implements Writer {
+  constructor(
+    private readonly outer: Writer,
+    private readonly inner: TextWriter,
+    private readonly base: number,
+  ) {}
+
+  get onlyLabel(): boolean {
+    return this.outer.onlyLabel;
+  }
+
+  newline(indent: number): void {
+    this.outer.newline(indent);
+    this.inner.newline(indent - this.base);
+  }
+
+  breakBeforeText(indent: number): void {
+    this.outer.breakBeforeText(indent);
+    this.inner.breakBeforeText(indent - this.base);
+  }
+
+  append(text: string): void {
+    this.outer.append(text);
+    this.inner.append(text);
+  }
+
+  mark(text: string): void {
+    this.outer.mark(text);
+    this.inner.mark(text);
+  }
+
+  write(text: string): void {
+    this.outer.write(text);
+    this.inner.write(text);
+  }
+
+  label(text: string): void {
+    this.outer.label(text);
+    this.inner.label(text);
+  }
+}
+
+/** A definition paragraph being read (definitions mode only). */
+interface DefinitionDraft {
+  readonly depth: number;
+  readonly id: string | null;
+  readonly repealed: boolean;
+  readonly provision: MatchedEntry | null;
+  readonly leadIn: string | null;
+  /** This paragraph's own writer. */
+  readonly writer: TextWriter;
+  /** For a nested paragraph, the writer to go back to when it ends; null for the outermost. */
+  readonly previous: { readonly capture: DefinitionCapture; readonly writer: Writer } | null;
+  /** The paragraph's first `<text>`, once it opens. */
+  opening: {
+    readonly depth: number;
+    raw: string;
+    /** Terms and cross-references, by where they start; `end` is -1 until they close. */
+    readonly terms: { start: number; end: number; readonly depth: number }[];
+    readonly refs: {
+      start: number;
+      end: number;
+      readonly href: string | null;
+      readonly depth: number;
+    }[];
+    closed: boolean;
+  } | null;
+}
+
+/** The outermost definition paragraph being rendered, and the writer its text goes to. */
+interface DefinitionCapture {
+  readonly depth: number;
+  writer: Writer;
+  /** The outermost paragraph's lead-in, which a nested paragraph shares. */
+  readonly leadIn: string | null;
+}
+
 interface Capture {
   readonly entry: MatchedEntry;
   readonly depth: number;
@@ -377,6 +481,27 @@ interface Capture {
 export async function readLegislation(
   chunks: AsyncIterable<string>,
   options: ReadOptions = {},
+): Promise<ReadResult> {
+  return readDocument(chunks, options, undefined);
+}
+
+/**
+ * Reads every definition paragraph (`<def-para>`) of this Act, to the end of the document,
+ * rendering each with the same rules as {@link readLegislation}. Paragraphs in amending
+ * provisions, quoted amendments and notes are not this Act's, so they are left out, as they are
+ * from the outline.
+ */
+export async function readDefinitions(chunks: AsyncIterable<string>): Promise<DefinitionsResult> {
+  const definitions: DefinitionEntry[] = [];
+  const doc = await readDocument(chunks, { fullOutline: true }, definitions);
+  return { title: doc.title, definitions, incomplete: doc.incomplete };
+}
+
+/** {@link readLegislation}, and, given a `definitions` list, {@link readDefinitions}. */
+async function readDocument(
+  chunks: AsyncIterable<string>,
+  options: ReadOptions,
+  definitions: DefinitionEntry[] | undefined,
 ): Promise<ReadResult> {
   const parser = sax.parser(true, { trim: false, normalize: false });
   const outline: OutlineEntry[] = [];
@@ -424,6 +549,24 @@ export async function readLegislation(
   let indent = 0;
   let inlineLabel: { text: string; parent: string; depth: number; repealed: boolean } | null = null;
 
+  // Definitions mode only (readDefinitions): the definition paragraph being rendered, the open
+  // paragraphs (outermost first; one is nested inside another only rarely), the text of each open
+  // element's last <text> child (for lead-in words), and the <text> being collected.
+  let definition: DefinitionCapture | null = null;
+  const drafts: DefinitionDraft[] = [];
+  const lastTexts: (string | null)[] = [];
+  let textCollect: { depth: number; raw: string } | null = null;
+  /**
+   * The last definition paragraph to close, until its next sibling opens. In the XML of YA 1 of
+   * the Income Tax Act 2007 (as at 2026-09-04), the lettered paragraphs of two definitions sit
+   * after their <def-para>, not inside it, so <label-para> siblings are read as part of it.
+   */
+  let trailing: { draft: DefinitionDraft; depth: number; resumed: boolean } | null = null;
+  const sink: DefinitionEntry[] = definitions ?? [];
+  /** What is being rendered: a provision, or (in definitions mode) a definition paragraph. */
+  const rendering = (): { readonly depth: number; readonly writer: Writer } | null =>
+    capture ?? definition;
+
   // Mutated inside parser callbacks, so kept in an object (TypeScript cannot track closures).
   const state: {
     matches: Match[];
@@ -458,7 +601,7 @@ export async function readLegislation(
     return entry.kind === "schedule" && normaliseLabel(entry.label) === wantSchedule;
   };
 
-  const writeEmpowering = (w: TextWriter): void => {
+  const writeEmpowering = (w: Writer): void => {
     const text = empoweringText.replace(/\s+/gu, " ").trim();
     empoweringText = "";
     empoweringPending = false;
@@ -471,6 +614,151 @@ export async function readLegislation(
     empoweringText = "";
     empoweringPending = false;
     headerDone = false;
+  };
+
+  /**
+   * Definitions mode, when an element opens: notes where the open definition's first <text>,
+   * its terms and its cross-references start, and starts a definition paragraph. A paragraph
+   * nested in another gets its own writer, fed through a Tee, so it is rendered as it is
+   * within the other.
+   */
+  const openForDefinitions = (
+    name: string,
+    depth: number,
+    attributes: Readonly<Record<string, unknown>>,
+    repealed: boolean,
+  ): void => {
+    if (trailing !== null && depth === trailing.depth) {
+      if (name === "label-para") {
+        // Rendered as it would be inside the paragraph: from the paragraph's own level.
+        const { writer, leadIn } = trailing.draft;
+        definition = { depth: depth - 1, writer, leadIn };
+        indent = 0;
+        trailing.resumed = true;
+      } else {
+        finishTrailing();
+      }
+    }
+    if (name === "text" && textCollect === null) textCollect = { depth, raw: "" };
+    const draft = drafts.at(-1);
+    const opening = draft?.opening;
+    if (draft !== undefined && opening === null && name === "text") {
+      draft.opening = { depth, raw: "", terms: [], refs: [], closed: false };
+    } else if (opening?.closed === false) {
+      const start = opening.raw.length;
+      if (name === "def-term") opening.terms.push({ start, end: -1, depth });
+      if (name === "intref" || name === "extref") {
+        const href = attributes["href"];
+        opening.refs.push({ start, end: -1, href: typeof href === "string" ? href : null, depth });
+      }
+    }
+    if (name !== "def-para" || notThisActDepth >= 0) return;
+    const rawId = attributes["id"];
+    const id = typeof rawId === "string" ? rawId : null;
+    const provision =
+      owners.findLast((o): o is MatchedEntry => o !== null && o.kind !== "crosshead") ?? null;
+    const inRepealed = repealed || repealedFlags.includes(true);
+    if (definition === null) {
+      const writer = new TextWriter();
+      const leadIn = lastTexts.at(-1) ?? null;
+      definition = { depth, writer, leadIn };
+      indent = 0;
+      resetEmpowering();
+      // The marker leads the paragraph's line, as it does inside its provision.
+      if (repealed) writer.label("[Repealed] ");
+      drafts.push({
+        depth,
+        id,
+        repealed: inRepealed,
+        provision,
+        leadIn,
+        writer,
+        previous: null,
+        opening: null,
+      });
+    } else if (skipDepth < 0 && headerDepth < 0) {
+      const writer = new TextWriter();
+      const previous = { capture: definition, writer: definition.writer };
+      // The rendering rules indent this paragraph one level more than the current indent.
+      definition.writer = new Tee(previous.writer, writer, indent + 1);
+      const { leadIn } = definition;
+      drafts.push({
+        depth,
+        id,
+        repealed: inRepealed,
+        provision,
+        leadIn,
+        writer,
+        previous,
+        opening: null,
+      });
+    }
+  };
+
+  /** Definitions mode, for each piece of text: the lead-in and opening words collected. */
+  const textForDefinitions = (raw: string): void => {
+    if (textCollect !== null) textCollect.raw += raw;
+    const opening = drafts.at(-1)?.opening;
+    if (opening?.closed === false && skipDepth < 0) opening.raw += raw;
+  };
+
+  /** Definitions mode, when an element closes: a <text> becomes its parent's last text. */
+  const closeForDefinitions = (depth: number): void => {
+    lastTexts.pop();
+    if (textCollect !== null && depth === textCollect.depth) {
+      // The lead-in is the parent's first <text> with words (an empty <text/> can follow it).
+      const words = asWritten(textCollect.raw);
+      if (depth > 0 && words !== "" && lastTexts[depth - 1] === null) lastTexts[depth - 1] = words;
+      textCollect = null;
+    }
+    if (trailing !== null && depth < trailing.depth) finishTrailing();
+    const opening = drafts.at(-1)?.opening;
+    if (opening?.closed !== false) return;
+    if (depth === opening.depth) opening.closed = true;
+    for (const span of [...opening.terms, ...opening.refs]) {
+      if (span.end < 0 && span.depth === depth) span.end = opening.raw.length;
+    }
+  };
+
+  /** Definitions mode: a definition paragraph has closed, so its entry is complete. */
+  const endDefinition = (depth: number): void => {
+    if (trailing?.resumed === true && depth === trailing.depth) {
+      definition = null;
+      trailing.resumed = false;
+      return;
+    }
+    const draft = drafts.at(-1);
+    if (draft?.depth !== depth) return;
+    drafts.pop();
+    if (draft.previous === null) {
+      definition = null;
+      resetEmpowering();
+      trailing = { draft, depth, resumed: false };
+      return;
+    }
+    draft.previous.capture.writer = draft.previous.writer;
+    finishDefinition(draft);
+  };
+
+  /** Adds the last definition paragraph to close, if it is still waiting for its siblings. */
+  const finishTrailing = (): void => {
+    if (trailing !== null) finishDefinition(trailing.draft);
+    trailing = null;
+  };
+
+  /** Adds a definition paragraph, now that nothing more of it can follow. */
+  const finishDefinition = (draft: DefinitionDraft): void => {
+    const words = openingWords(draft.opening ?? { raw: "", terms: [], refs: [] });
+    sink.push({
+      id: draft.id,
+      headwords: words.headwords,
+      qualifier: words.qualifier,
+      pointer: words.pointer,
+      leadIn: draft.leadIn,
+      text: draft.writer.finish(),
+      repealed: draft.repealed,
+      provision: draft.provision,
+    });
   };
 
   parser.onerror = (error: Error) => {
@@ -534,11 +822,18 @@ export async function readLegislation(
       resetEmpowering();
     }
 
+    if (definitions !== undefined) openForDefinitions(name, depth, node.attributes, repealed);
+
     let closer = "";
-    if (capture !== null && depth > capture.depth) {
-      const w = capture.writer;
+    const active = rendering();
+    if (active !== null && depth > active.depth) {
+      const w = active.writer;
       // The captured element's own label and heading form its header line.
-      if (depth === capture.depth + 1 && (name === "label" || name === "heading")) {
+      if (
+        capture !== null &&
+        depth === capture.depth + 1 &&
+        (name === "label" || name === "heading")
+      ) {
         headerDepth = depth;
       }
       if (skipDepth < 0 && (ALWAYS_SKIP.has(name) || (!includeHistory && HISTORY.has(name)))) {
@@ -568,7 +863,7 @@ export async function readLegislation(
         }
 
         const parentRepealed = repealedFlags.at(-1) === true;
-        if (name === "label" && depth > capture.depth + 1) {
+        if (name === "label" && depth > active.depth + 1) {
           inlineLabel = { text: "", parent: String(parentName), depth, repealed: parentRepealed };
         }
         if (name === "variable" && parentName === "variable-def") {
@@ -581,12 +876,15 @@ export async function readLegislation(
     owners.push(entry);
     closers.push(closer);
     repealedFlags.push(repealed);
+    if (definitions !== undefined) lastTexts.push(null);
   };
 
   parser.ontext = (raw: string) => {
     if (titleDepth >= 0) title += raw;
     if (collect !== null) collect.entry[collect.field] += raw;
-    if (capture === null || skipDepth >= 0 || headerDepth >= 0) return;
+    if (definitions !== undefined) textForDefinitions(raw);
+    const active = rendering();
+    if (active === null || skipDepth >= 0 || headerDepth >= 0) return;
     if (empoweringDepth >= 0) {
       empoweringText += raw;
       return;
@@ -595,7 +893,7 @@ export async function readLegislation(
       inlineLabel.text += raw;
       return;
     }
-    capture.writer.write(raw);
+    active.writer.write(raw);
   };
 
   parser.onclosetag = (name: string) => {
@@ -604,6 +902,7 @@ export async function readLegislation(
     const closer = String(closers.pop());
     repealedFlags.pop();
     const depth = names.length;
+    if (definitions !== undefined) closeForDefinitions(depth);
 
     if (depth === titleDepth) titleDepth = -1;
     if (depth === notThisActDepth) notThisActDepth = -1;
@@ -623,9 +922,10 @@ export async function readLegislation(
       }
     }
 
-    if (capture !== null) {
-      const w = capture.writer;
-      if (depth === headerDepth) {
+    const active = rendering();
+    if (active !== null) {
+      const w = active.writer;
+      if (capture !== null && depth === headerDepth) {
         headerDepth = -1;
         if (name === "label" && !capture.labelSeen) {
           capture.labelSeen = true;
@@ -663,13 +963,13 @@ export async function readLegislation(
         }
         inlineLabel = null;
       }
-      if (capture !== null && depth === empoweringDepth) {
+      if (rendering() !== null && depth === empoweringDepth) {
         empoweringDepth = -1;
         if (headerDone) writeEmpowering(w);
         else empoweringPending = true;
       }
-      if (capture !== null && depth === skipDepth) skipDepth = -1;
-      else if (capture !== null && skipDepth < 0 && headerDepth < 0) {
+      if (rendering() !== null && depth === skipDepth) skipDepth = -1;
+      else if (rendering() !== null && skipDepth < 0 && headerDepth < 0) {
         if (name === "row") w.append(" |");
         if (name === "table") w.newline(indent);
         if (closer !== "") w.append(closer);
@@ -690,7 +990,7 @@ export async function readLegislation(
             w.newline(0);
             w.write("[Repealed]");
           }
-          state.matches.push({ entry: capture.entry, text: w.finish() });
+          state.matches.push({ entry: capture.entry, text: capture.writer.finish() });
           // Clauses can repeat across parts of one schedule: read to the end of that schedule.
           // Not when chosen by ID: one element has it, so there is nothing more to look for.
           if (
@@ -704,6 +1004,7 @@ export async function readLegislation(
         capture = null;
         resetEmpowering();
       }
+      if (definitions !== undefined) endDefinition(depth);
     }
 
     if (entry !== null) {
@@ -732,9 +1033,15 @@ export async function readLegislation(
     if (state.parseError !== undefined) break;
     if (state.stop && options.fullOutline !== true) break;
   }
+  // A definition that was the last thing read before the XML stopped being readable.
+  finishTrailing();
   const stoppedEarly = state.stop && options.fullOutline !== true;
   if (state.parseError === undefined && !stoppedEarly) parser.close();
-  if (state.parseError !== undefined && state.matches.length === 0) {
+  if (
+    state.parseError !== undefined &&
+    state.matches.length === 0 &&
+    (definitions === undefined || definitions.length === 0)
+  ) {
     throw xmlErrors.unreadable();
   }
 

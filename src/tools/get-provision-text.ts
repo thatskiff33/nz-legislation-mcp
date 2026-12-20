@@ -48,8 +48,13 @@ const TEXT_CACHE_MAX_ENTRIES = 50;
  */
 export const TEXT_CACHE_MAX_CHARS = 32_000_000;
 
-/** Approximate size of a cached rendering: its text and title, plus a little per match. */
+/**
+ * Approximate size of a cached rendering: its text and title, plus a little per match. A
+ * version's definitions (get_definition) carry their own `weight`.
+ */
 function renderedWeight(value: unknown): number {
+  const { weight } = value as { readonly weight?: unknown };
+  if (typeof weight === "number") return weight;
   const rendered = value as Rendered;
   // Only renderings with text are cached; String() keeps this branch-free for a null.
   return String(rendered.text).length + rendered.title.length + rendered.matches.length * 256;
@@ -242,7 +247,7 @@ export const getProvisionText = defineTool({
     "Choose the version with work_id (+ as_at, default today in New Zealand) or version_id. Labels come from get_table_of_contents.",
     "In place of the labels you can give provision_id (a DLM or LMS ID from get_table_of_contents or an earlier result): it picks one provision exactly, also where a label repeats, and can select a whole part or subpart.",
     "The result's provision gives that ID with two links: provision_permalink (dated: cite this) and latest_url (an address that PCO says the website redirects to the newest version that contains the provision).",
-    "Long text is paged: continue with the continue_with arguments from the previous page, so all pages come from one version and provision (or raise max_chars for very long provisions such as definitions sections).",
+    "Long text is paged: continue with the continue_with arguments from the previous page, so all pages come from one version and provision. For the meaning of a defined term, use get_definition instead of reading a definitions section.",
     SAME_TOTAL_HINT,
     "Repealed provisions are marked [Repealed]; quoted words appear in quotation marks.",
   ].join(" "),

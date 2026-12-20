@@ -9,7 +9,7 @@ import { cachedDeps, deps as makeDeps, testClock } from "./tools/harness.js";
 
 // The note on every text result, pinned word for word so it cannot change or be dropped unseen (#157).
 const TEXT_SOURCE_NOTE_TEXT =
-  "Text extracted from the official XML on legislation.govt.nz. Formatting is simplified (tables as rows, graphics omitted); check the official version on legislation.govt.nz for the exact layout and any graphics.";
+  'Text extracted from the official XML on legislation.govt.nz. Formatting is simplified (tables as rows, graphics omitted). Not included: the "Defined in this Act" lists, "Compare" notes and editorial notes. Check the official version on legislation.govt.nz for the exact layout, any graphics and these notes.';
 
 const WORK = "act_public_1976_33";
 const V2014 = `${WORK}_en_2014-01-01`;

@@ -43,6 +43,7 @@ describe("stdio binary", () => {
       "list_versions",
       "get_table_of_contents",
       "get_provision_text",
+      "get_definition",
       "compare_versions",
       "get_api_quota",
     ]);
@@ -65,7 +66,7 @@ describe("stdio binary", () => {
     await client.connect(transport);
     expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(7);
+    expect(tools).toHaveLength(8);
     await client.close();
   }, 30_000);
 
@@ -135,7 +136,7 @@ describe("http binary", () => {
       await client.connect(
         new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(port)}/mcp`)),
       );
-      expect((await client.listTools()).tools).toHaveLength(7);
+      expect((await client.listTools()).tools).toHaveLength(8);
       await client.close();
       const health = await fetch(`http://127.0.0.1:${String(port)}/healthz`);
       expect(health.headers.get("x-content-type-options")).toBe("nosniff");

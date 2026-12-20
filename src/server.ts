@@ -11,6 +11,7 @@ import type { z } from "zod";
 import { cacheLifetimes, type CacheLifetimes } from "./api/cache.js";
 import { compareVersions } from "./tools/compare-versions.js";
 import { getApiQuota } from "./tools/get-api-quota.js";
+import { getDefinition } from "./tools/get-definition.js";
 import { getLegislation } from "./tools/get-legislation.js";
 import { getProvisionText } from "./tools/get-provision-text.js";
 import { getTableOfContents } from "./tools/get-table-of-contents.js";
@@ -34,6 +35,7 @@ export const TOOLS = [
   listVersions,
   getTableOfContents,
   getProvisionText,
+  getDefinition,
   compareVersions,
   getApiQuota,
 ] as const;
@@ -69,14 +71,14 @@ export function describeLifetime(ms: number): string {
 export function serverInstructions(lifetimes: CacheLifetimes | undefined): string {
   return [
     "Tools for New Zealand legislation from the official legislation.govt.nz API (Parliamentary Counsel Office).",
-    "Typical flow: search_legislation to find a work_id; get_legislation (with as_at for a past date) for the version and links; get_table_of_contents for section labels; get_provision_text to read a section; compare_versions to see what changed; list_versions for the amendment history.",
+    "Typical flow: search_legislation to find a work_id; get_legislation (with as_at for a past date) for the version and links; get_table_of_contents for section labels; get_provision_text to read a section; get_definition for what a defined term means (every definition of it, without reading a whole definitions section); compare_versions to see what changed; list_versions for the amendment history.",
     "Cite the title, version date and the dated permalink (it does not change when the law is amended), and point the user to the official version on legislation.govt.nz.",
     "Provisions usually have a provision_id (null where the XML gives none; every section in the Acts this project checked had one). It is a DLM or LMS ID, and PCO says an ID stays with its element across versions. get_provision_text and compare_versions accept it in place of labels: it picks one provision where a label repeats, and compare_versions matches a provision by its ID in both versions, also where its label differs. PCO says the website redirects a provision's latest_url to the newest version that contains it; for a citation of what was read, use the dated links (permalink or provision_permalink).",
     "Each user's API key has a daily quota (get_api_quota), so prefer specific searches over many broad ones.",
     ...(lifetimes === undefined
       ? []
       : [
-          `Results can be behind the live API, because this server keeps them in memory: searches, version lists and version details for ${describeLifetime(lifetimes.currentMs)}, and provision text for ${describeLifetime(lifetimes.textMs)}. A result that used a kept copy says when it was fetched, in its notes. If it matters whether something was published recently, repeat the call with refresh: true to ask PCO again, or tell the user to check legislation.govt.nz.`,
+          `Results can be behind the live API, because this server keeps them in memory: searches, version lists and version details for ${describeLifetime(lifetimes.currentMs)}, and provision text and definitions for ${describeLifetime(lifetimes.textMs)}. A result that used a kept copy says when it was fetched, in its notes. If it matters whether something was published recently, repeat the call with refresh: true to ask PCO again, or tell the user to check legislation.govt.nz.`,
         ]),
   ].join("\n");
 }
@@ -133,6 +135,7 @@ export function createServer(deps: ToolDeps): McpServer {
   register(server, listVersions, deps);
   register(server, getTableOfContents, deps);
   register(server, getProvisionText, deps);
+  register(server, getDefinition, deps);
   register(server, compareVersions, deps);
   register(server, getApiQuota, deps);
   registerResources(server, deps);
