@@ -165,7 +165,9 @@ describe("README install buttons (#185)", () => {
     expect(read(".github/workflows/release.yml")).toContain(
       'gh release upload "$TAG" assets/nz-legislation-mcp.mcpb',
     );
-    expect(hrefs).toContain("#claude-plugin");
+    expect(readme).toMatch(
+      /<a href="#claude-plugin"><img src="https:\/\/img\.shields\.io\/badge\/Claude_Code-/u,
+    );
     expect(readme).toMatch(/^#### Claude plugin$/mu);
   });
 });
