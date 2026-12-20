@@ -272,11 +272,16 @@ done when the pull request for #131 has merged and code owner review is turned o
      review. The required number of approving reviews stays 0, so other pull requests need
      none, and an approval is dismissed when a new commit is pushed. GitHub's documentation
      (read 20 December 2026) does not say either way how code owner review behaves when that
-     number is 0. Confirm it with a read-only check while a release pull request that changes
-     `plugins/` is open (release pull request #121 was open on 20 December 2026), or in general
-     on the first pull request that touches a code-owned path, before the owner approves it:
-     `gh pr view 121 -R thatskiff33/nz-legislation-mcp --json reviewDecision,mergeStateStatus`
-     (with that pull request's number) should show `REVIEW_REQUIRED` and `BLOCKED`.
+     number is 0. Observed on release pull request #121 on 20 December 2026, before the owner
+     approved it: with every check green and no approval, `reviewDecision` was empty, not
+     `REVIEW_REQUIRED`, and `mergeStateStatus` was `BLOCKED`. So an empty `reviewDecision` does
+     not mean that no review is needed. To see that a code owner review is still needed:
+     - the owner is a requested reviewer (on #121 the request was made when the pull request
+       was opened): `gh pr view <number> -R thatskiff33/nz-legislation-mcp --json reviewRequests`;
+     - the merge state is `BLOCKED` while every check is green:
+       `gh pr view <number> -R thatskiff33/nz-legislation-mcp --json mergeStateStatus,statusCheckRollup`;
+     - the pull request page says, in its merge box, that a review is required (its exact
+       wording is to confirm).
    - Dependabot security updates, secret scanning and push protection: on since 19 December 2026.
 
 ## MCP Registry (manual, after npm)
