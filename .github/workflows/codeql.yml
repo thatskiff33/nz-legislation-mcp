@@ -24,9 +24,17 @@ jobs:
       contents: read
       security-events: write
     steps:
+      # Outbound traffic is blocked except to these hosts (#133): the checkout and the GitHub API,
+      # the CodeQL bundle's download when the runner does not have it (a GitHub release, served from
+      # release-assets) and the upload of results on main (uploads.github.com).
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            release-assets.githubusercontent.com:443
+            uploads.github.com:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

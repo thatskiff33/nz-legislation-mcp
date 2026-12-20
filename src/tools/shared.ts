@@ -430,7 +430,7 @@ export function cacheNotes(tracker: FetchTracker, now: number): string[] {
 
 /** Standard reminder included with every legislation result. */
 export const OFFICIAL_SOURCE_NOTE =
-  "Unofficial tool. Check the official version on legislation.govt.nz before relying on it; this is not legal advice.";
+  "Unofficial tool. The official version is on legislation.govt.nz.";
 
 export const AGENCY_PILOT_NOTE =
   "Some results are agency-published records from PCO's pilot service and may be inaccurate or incomplete.";

@@ -66,6 +66,11 @@ describe("workflow helpers", () => {
     },
   );
 
+  it("reads the continuation lines of a one-line run: as part of the command", () => {
+    const lines = runLines("      - run: sha256sum --check\n          || true\n        env:\n");
+    expect(lines.map(({ text }) => text.trim())).toEqual(["sha256sum --check", "|| true"]);
+  });
+
   it("refuses keys it cannot read plainly", () => {
     expect(() => topLevelKeys('name: Test\n"on": push\n')).toThrow("not a plain key");
     expect(() => topLevelKeys("name: a\nname: b\n")).toThrow("appears twice");
