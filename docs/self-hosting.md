@@ -68,10 +68,10 @@ Release images are published (from 1.0.1) to `ghcr.io/thatskiff33/nz-legislation
 
 To use one:
 
-1. Look up the digest of the version you want, then verify the signature of that digest. Releases are signed by this repository's `container.yml` workflow, run from `main` by the release workflow. Use cosign v3.1.6 or later. Releases are signed with cosign v3, and on 7 November 2026 cosign v2.4.1 reported "no signatures found" for 1.0.1, while v3.0.2 and v3.1.4 verified it. cosign 3.1.5 and earlier have a flaw in `cosign verify` itself ([GHSA-8984-84r5-8mvx](https://github.com/sigstore/cosign/security/advisories/GHSA-8984-84r5-8mvx), fixed in 3.1.6). On 20 December 2026 cosign 3.1.6 verified 1.0.1 with this command. A daily check runs the same command on every published tag (`docs/development.md`, "Scheduled security checks").
+1. Look up the digest of the version you want, then verify the signature of that digest. Releases are signed by this repository's `container.yml` workflow, run from `main` by the release workflow. Use cosign v3.1.6 or later. Releases are signed with cosign v3, and on 7 November 2026 cosign v2.4.1 reported "no signatures found" for 1.0.1, while v3.0.2 and v3.1.4 verified it. cosign 3.1.5 and earlier have a flaw in `cosign verify` itself ([GHSA-8984-84r5-8mvx](https://github.com/sigstore/cosign/security/advisories/GHSA-8984-84r5-8mvx), fixed in 3.1.6). On 20 December 2026 cosign 3.1.6 verified 1.0.1 and 1.1.0 with this command ([docs/verify.md](verify.md) records the 1.1.0 result). A daily check runs the same command on every published tag (`docs/development.md`, "Scheduled security checks").
 
    ```sh
-   digest="$(docker buildx imagetools inspect ghcr.io/thatskiff33/nz-legislation-mcp:1.0.1 \
+   digest="$(docker buildx imagetools inspect ghcr.io/thatskiff33/nz-legislation-mcp:1.1.0 \
      --format '{{json .Manifest}}' | jq -r .digest)"
    cosign verify "ghcr.io/thatskiff33/nz-legislation-mcp@$digest" \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -80,7 +80,7 @@ To use one:
 
    The identity is the workflow file and the branch it ran from (`job_workflow_ref`). On 1.0.1 this command passed (cosign v3.1.4, 7 November 2026, recorded on #11), and the same command with a different workflow in the identity failed. If verification fails on the identity, cosign's error (v3.1.4) names the identity it found (`expected SAN value "...", got "..."`); report that value.
 
-2. Set `NZLM_IMAGE` in `deploy/.env` to that digest, for example `ghcr.io/thatskiff33/nz-legislation-mcp:1.0.1@sha256:<digest>`. A tag can later be moved; a digest cannot. Never use an unpinned `latest`.
+2. Set `NZLM_IMAGE` in `deploy/.env` to that digest, for example `ghcr.io/thatskiff33/nz-legislation-mcp:1.1.0@sha256:<digest>`. A tag can later be moved; a digest cannot. Never use an unpinned `latest`.
 
 ### Running the container without Compose
 
