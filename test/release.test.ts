@@ -143,6 +143,139 @@ describe("release workflow", () => {
     expect(bundle).toContain("^[0-9a-f]{64}$");
   });
 
+  it("lets no checksum check be skipped while the publish or upload after it still runs (#146)", () => {
+    // A step with `if:` can be skipped (`if: false`) while the steps after it still run, and
+    // `continue-on-error` lets a failed step or job count as passed. Either, on a check or on any
+    // step before the publish or upload, would let an unchecked file out. So in each job that
+    // checks a file against a job output and then sends it on, every step up to and including
+    // the publish or upload has exactly these keys (no `if`, no `continue-on-error`, and nothing
+    // such as `shell` or `working-directory` that could turn the check into a no-op), and so has
+    // the job itself. The check compares against the job output exactly as written here, not a
+    // literal or a file in the artefact, and the publish or upload sends the file it checked.
+    const env = (step: string): string[] =>
+      nested(`        ${step}`, "env", 8).map((line) => line.trim());
+    const run = (step: string): string[] =>
+      runLines(`        ${step}`)
+        .map(({ text }) => text.trim())
+        .filter((text) => text !== "");
+    const tarballCheck = {
+      env: [
+        "TARBALL: ${{ needs.pack.outputs.tarball }}",
+        "SHA256: ${{ needs.pack.outputs.sha256 }}",
+      ],
+      run: ['echo "$SHA256  npm-tarball/$TARBALL" | sha256sum --check --strict'],
+    };
+    const guarded = [
+      {
+        name: "bundle-build",
+        jobKeys: ["needs", "runs-on", "timeout-minutes", "permissions", "outputs", "steps"],
+        stepKeys: [
+          ["uses", "with"],
+          ["uses", "with"],
+          ["uses"],
+          ["uses", "with"],
+          ["uses", "with"],
+          ["name", "env", "run"],
+          ["id", "env", "run"],
+          ["uses", "with"],
+        ],
+        check: tarballCheck,
+        sends: (step: string): boolean => step.startsWith("uses: actions/upload-artifact@"),
+        // The bundle is built from the checked tarball, and that build is what is uploaded.
+        reads: (step: string): boolean => step.startsWith("id: bundle"),
+        readsEnv: ["TARBALL: ${{ needs.pack.outputs.tarball }}"],
+      },
+      {
+        name: "npm",
+        jobKeys: ["needs", "runs-on", "timeout-minutes", "environment", "permissions", "steps"],
+        stepKeys: [
+          ["uses", "with"],
+          ["uses", "with"],
+          ["name", "env", "run"],
+          ["uses", "with"],
+          ["env", "run"],
+        ],
+        check: tarballCheck,
+        sends: (step: string): boolean => run(step).some((line) => line.startsWith("npm publish ")),
+        reads: (step: string): boolean => run(step).some((line) => line.startsWith("npm publish ")),
+        readsEnv: ["TARBALL: ${{ needs.pack.outputs.tarball }}"],
+      },
+      {
+        name: "bundle",
+        jobKeys: ["needs", "runs-on", "timeout-minutes", "environment", "permissions", "steps"],
+        stepKeys: [
+          ["uses", "with"],
+          ["uses", "with"],
+          ["uses", "with"],
+          ["name", "env", "run"],
+          ["name", "env", "run"],
+        ],
+        check: {
+          env: [
+            "TARBALL: ${{ needs.pack.outputs.tarball }}",
+            "NPM_SHA256: ${{ needs.pack.outputs.sha256 }}",
+            "BUNDLE_SHA256: ${{ needs.bundle-build.outputs.sha256 }}",
+          ],
+          run: [
+            "|",
+            'for sha in "$NPM_SHA256" "$BUNDLE_SHA256"; do',
+            '[[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "Not a SHA-256: $sha" >&2; exit 1; }',
+            "done",
+            "cd assets",
+            `printf '%s  %s\\n' "$NPM_SHA256" "$TARBALL" "$BUNDLE_SHA256" "nz-legislation-mcp.mcpb" > SHA256SUMS`,
+            "sha256sum --check --strict SHA256SUMS",
+          ],
+        },
+        sends: (step: string): boolean =>
+          run(step).some((line) => line.startsWith("gh release upload ")),
+        // The upload names the checked files by path (pinned below), and reads no other output.
+        reads: (step: string): boolean =>
+          run(step).some((line) => line.startsWith("gh release upload ")),
+        readsEnv: ["GH_TOKEN: ${{ github.token }}", "TAG: ${{ needs.release-please.outputs.tag }}"],
+      },
+    ];
+    for (const expected of guarded) {
+      const { name } = expected;
+      const keys = jobKeys(job(name));
+      expect(keys.has("if"), name).toBe(false);
+      expect(keys.has("continue-on-error"), name).toBe(false);
+      expect([...keys.keys()], name).toEqual(expected.jobKeys);
+
+      const all = steps(job(name));
+      const sendAt = all.findIndex(expected.sends);
+      expect(all.filter(expected.sends), name).toHaveLength(1);
+      const upToSend = all.slice(0, sendAt + 1);
+      for (const step of upToSend) {
+        expect(stepKeys(step), `${name}: ${step}`).not.toContain("if");
+        expect(stepKeys(step), `${name}: ${step}`).not.toContain("continue-on-error");
+      }
+      expect(upToSend.map(stepKeys), name).toEqual(expected.stepKeys);
+
+      // One check, after every download and before the publish or upload, reading the job output.
+      const checks = all.filter((step) => step.startsWith("name: Verify "));
+      expect(checks, name).toHaveLength(1);
+      const checkAt = all.indexOf(checks[0] ?? "");
+      const downloads = all.flatMap((step, i) =>
+        step.startsWith("uses: actions/download-artifact@") ? [i] : [],
+      );
+      expect(downloads.length, name).toBeGreaterThan(0);
+      expect(Math.max(...downloads), name).toBeLessThan(checkAt);
+      expect(checkAt, name).toBeLessThan(sendAt);
+      expect(env(checks[0] ?? ""), name).toEqual(expected.check.env);
+      expect(run(checks[0] ?? ""), name).toEqual(expected.check.run);
+
+      // The step that uses the checked file reads the same job output as the check, and comes
+      // after it.
+      const readAt = all.findIndex(expected.reads);
+      expect(readAt, name).toBeGreaterThan(checkAt);
+      expect(env(all[readAt] ?? ""), name).toEqual(expected.readsEnv);
+    }
+    // The release gets the files just checked (npm's publish command is pinned in its own test).
+    expect(run(steps(job("bundle")).at(-1) ?? "")).toEqual([
+      'gh release upload "$TAG" assets/nz-legislation-mcp.mcpb assets/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"',
+    ]);
+  });
+
   it("stops npm and the container if the bundle build fails", () => {
     expect(needs(job("npm"))).toEqual(["release-please", "pack", "bundle-build", "container-scan"]);
     expect(needs(job("container"))).toEqual([
