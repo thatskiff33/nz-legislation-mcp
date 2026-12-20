@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.1.0](https://github.com/thatskiff33/nz-legislation-mcp/compare/v1.0.2...v1.1.0) (2026-12-20)
+
+
+### Features
+
+* cache in memory by default with settable lifetimes; stop reading version-ID letters as time order ([#118](https://github.com/thatskiff33/nz-legislation-mcp/issues/118)) ([9ddeed3](https://github.com/thatskiff33/nz-legislation-mcp/commit/9ddeed379c7bffff6b507303699f8d09017adf51)), closes [#3](https://github.com/thatskiff33/nz-legislation-mcp/issues/3)
+* return DLM/LMS provision IDs and accept them as selectors ([#122](https://github.com/thatskiff33/nz-legislation-mcp/issues/122)) ([13339a8](https://github.com/thatskiff33/nz-legislation-mcp/commit/13339a83313f4045ccc23a408f66d453e6cc9311)), closes [#117](https://github.com/thatskiff33/nz-legislation-mcp/issues/117)
+
+
+### Bug Fixes
+
+* **deps:** bump jose from 6.2.19 to 6.3.0 ([#143](https://github.com/thatskiff33/nz-legislation-mcp/issues/143)) ([51d3f5a](https://github.com/thatskiff33/nz-legislation-mcp/commit/51d3f5aff3f0f5283ff7c55c22e44055fd2259fc))
+* **http:** refuse and log expired tokens in the verifier, and back off after a failed key set fetch ([#141](https://github.com/thatskiff33/nz-legislation-mcp/issues/141)) ([46431ac](https://github.com/thatskiff33/nz-legislation-mcp/commit/46431aceef3968e393fcb1486eee7265fd9ee6a9)), closes [#130](https://github.com/thatskiff33/nz-legislation-mcp/issues/130)
+* pin runtime dependencies to exact versions ([#138](https://github.com/thatskiff33/nz-legislation-mcp/issues/138)) ([23beb7c](https://github.com/thatskiff33/nz-legislation-mcp/commit/23beb7c57b875c4c55288286f56a9efb509d64e6)), closes [#127](https://github.com/thatskiff33/nz-legislation-mcp/issues/127)
+
 ## [1.0.2](https://github.com/thatskiff33/nz-legislation-mcp/compare/v1.0.1...v1.0.2) (2026-11-07)
 
 
