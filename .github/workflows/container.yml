@@ -293,9 +293,8 @@ jobs:
           # The digest files must name exactly these two images: no more, no fewer, no others. A
           # re-run leg replaces its file, so an output kept from an earlier attempt that differs
           # from that leg's newest push stops here too. Nothing from the files is used or printed.
-          expected="$(printf '%s\n' "${DIGEST_AMD64#sha256:}" "${DIGEST_ARM64#sha256:}" | LC_ALL=C sort)"
-          found="$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)"
-          [[ "$found" == "$expected" ]] || {
+          [[ -f "${DIGEST_AMD64#sha256:}" && -f "${DIGEST_ARM64#sha256:}" \
+            && "$(find . -mindepth 1 -maxdepth 1 -printf x)" == xx ]] || {
             echo "The digest files do not match the build jobs' outputs; not signing." >&2
             exit 1
           }
