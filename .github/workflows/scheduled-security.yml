@@ -40,6 +40,9 @@ jobs:
       # Outbound traffic is blocked except to these hosts (#133): the checkout (github.com) and
       # the npm registry (pnpm, its packages and the audit). GitHub's own Actions hosts are allowed
       # by harden-runner itself.
+      # Not listed: setup-node's download when the runner has no Node of that line cached
+      # (raw.githubusercontent.com, release-assets.githubusercontent.com, nodejs.org). The runs
+      # checked on 20 December 2026 found Node in the tool cache; if a runner image drops it, this fails.
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
