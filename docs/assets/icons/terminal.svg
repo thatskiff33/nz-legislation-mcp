@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="terminal-title terminal-desc">
+  <title id="terminal-title">Terminal</title>
+  <desc id="terminal-desc">A terminal window with a prompt: a command-line app.</desc>
+  <!-- A navy tile in the banner's colours, so the icon reads the same on light and dark pages. -->
+  <rect x="1" y="1" width="46" height="46" rx="10" fill="#1c2c4f" stroke="#34466e" stroke-width="2"/>
+  <g fill="none" stroke="#d4ae5c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="9" y="12" width="30" height="24" rx="3"/>
+    <path d="M15 20l5 4-5 4M23 29h9"/>
+  </g>
+</svg>
