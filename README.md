@@ -77,28 +77,23 @@ release, download the file from that release and open it in the same way.
 
 <table>
   <tr>
-    <th></th>
     <th>You use</th>
     <th>Where to start</th>
   </tr>
   <tr>
-    <td width="58"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/desktop.svg" width="32" height="32" alt=""></td>
-    <td>Claude Desktop</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/desktop.svg" width="32" height="32" align="left" alt="">Claude Desktop</td>
     <td>The steps above</td>
   </tr>
   <tr>
-    <td width="58"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/terminal.svg" width="32" height="32" alt=""></td>
-    <td>Claude Code</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/terminal.svg" width="32" height="32" align="left" alt="">Claude Code</td>
     <td><a href="#quick-start">Quick start</a>, or the <a href="#claude-plugin">Claude plugin</a></td>
   </tr>
   <tr>
-    <td width="58"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/apps.svg" width="32" height="32" alt=""></td>
-    <td>The ChatGPT desktop app, Codex CLI, Cursor, VS Code, Gemini CLI</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/apps.svg" width="32" height="32" align="left" alt="">The ChatGPT desktop app, Codex CLI, Cursor, VS Code, Gemini CLI</td>
     <td><a href="docs/clients.md">docs/clients.md</a></td>
   </tr>
   <tr>
-    <td width="58"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/server.svg" width="32" height="32" alt=""></td>
-    <td>ChatGPT on the web, Claude on the web or mobile, Grok (the xAI API)</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/server.svg" width="32" height="32" align="left" alt="">ChatGPT on the web, Claude on the web or mobile, Grok (the xAI API)</td>
     <td>A self-hosted endpoint: <a href="docs/self-hosting.md">docs/self-hosting.md</a></td>
   </tr>
 </table>
@@ -107,24 +102,19 @@ release, download the file from that release and open it in the same way.
 
 <table>
   <tr>
-    <td width="66"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/read-only.svg" width="40" height="40" alt=""></td>
-    <td><strong>It only reads.</strong><br>No tool can change anything.</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/read-only.svg" width="40" height="40" align="left" alt=""><strong>It only reads.</strong><br>No tool can change anything.</td>
   </tr>
   <tr>
-    <td width="66"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/key.svg" width="40" height="40" alt=""></td>
-    <td><strong>Your key goes only to PCO.</strong><br>Only to <code>api.legislation.govt.nz</code>. Never logged, put in a web address or sent back to your assistant.</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/key.svg" width="40" height="40" align="left" alt=""><strong>Your key goes only to PCO.</strong><br>Only to <code>api.legislation.govt.nz</code>. Never logged, put in a web address or sent back to your assistant.</td>
   </tr>
   <tr>
-    <td width="66"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/globe.svg" width="40" height="40" alt=""></td>
-    <td><strong>Only the legislation websites.</strong><br><code>api.legislation.govt.nz</code> and <code>www.legislation.govt.nz</code>. A self-hosted server also contacts your sign-in provider.</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/globe.svg" width="40" height="40" align="left" alt=""><strong>Only the legislation websites.</strong><br><code>api.legislation.govt.nz</code> and <code>www.legislation.govt.nz</code>. A self-hosted server also contacts your sign-in provider.</td>
   </tr>
   <tr>
-    <td width="66"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/clock.svg" width="40" height="40" alt=""></td>
-    <td><strong>Kept in memory only.</strong><br>Results for up to 24 hours, text for up to 7 days. Never written to disk. <a href="#caching">Refresh, change or turn off</a>.</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/clock.svg" width="40" height="40" align="left" alt=""><strong>Kept in memory only.</strong><br>Results for up to 24 hours, text for up to 7 days. Never written to disk. <a href="#caching">Refresh, change or turn off</a>.</td>
   </tr>
   <tr>
-    <td width="66"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/approval.svg" width="40" height="40" alt=""></td>
-    <td><strong>Releases need the owner's approval.</strong><br>Since 19 December 2026, nothing is published until the owner approves it on GitHub. The Claude Desktop bundle is not signed. <a href="#security-details">Security details</a>.</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/approval.svg" width="40" height="40" align="left" alt=""><strong>Releases need the owner's approval.</strong><br>Since 19 December 2026, nothing is published until the owner approves it on GitHub. The Claude Desktop bundle is not signed. <a href="#security-details">Security details</a>.</td>
   </tr>
 </table>
 

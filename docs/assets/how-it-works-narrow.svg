@@ -42,12 +42,12 @@
       <text x="200" y="461" text-anchor="middle">(PCO)</text>
       <text x="200" y="562" text-anchor="middle" font-size="19">Legislation website</text>
     </g>
-    <g fill="#ddd6c4" font-size="17">
+    <g fill="#ddd6c4" font-size="18">
       <text x="120" y="80">In everyday words</text>
       <text x="120" y="196">Claude and others</text>
       <text x="120" y="312">This tool</text>
-      <text x="200" y="492" text-anchor="middle" font-size="16">api.legislation.govt.nz</text>
-      <text x="200" y="590" text-anchor="middle" font-size="16">Text, read without your key</text>
+      <text x="200" y="492" text-anchor="middle" font-size="17">api.legislation.govt.nz</text>
+      <text x="200" y="590" text-anchor="middle" font-size="17">Text, read without your key</text>
     </g>
   </g>
 
@@ -69,7 +69,7 @@
     <circle cx="134" cy="366" r="6"/>
     <path d="M140 366h18M153 366v5M157 366v4"/>
   </g>
-  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="700" fill="#d4ae5c">
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="700" fill="#d4ae5c">
     <text x="170" y="360">Your key goes</text>
     <text x="170" y="382">only here</text>
   </g>
@@ -84,7 +84,7 @@
     <path d="M51 58l-10-6v12z"/>
   </g>
   <path d="M52 646h36" stroke="#d4ae5c" stroke-width="2.5" stroke-dasharray="7 5" stroke-linecap="round"/>
-  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="17" fill="#ddd6c4">
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="18" fill="#ddd6c4">
     <text x="100" y="640">Text and links come back</text>
     <text x="100" y="664">through your AI assistant</text>
   </g>
