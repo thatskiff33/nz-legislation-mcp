@@ -12,6 +12,18 @@
   <a href="#image-verification"><img src="https://img.shields.io/badge/container-signed%20with%20Sigstore-blue" height="20" alt="Container image signed with Sigstore"></a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/thatskiff33/nz-legislation-mcp/releases/latest/download/nz-legislation-mcp.mcpb"><img src="https://img.shields.io/badge/Claude_Desktop-Download_.mcpb-e0bd6e?style=for-the-badge&labelColor=13203b" height="28" alt="Claude Desktop: download the .mcpb file"></a>
+  <a href="#claude-plugin"><img src="https://img.shields.io/badge/Claude_Code-Plugin-e0bd6e?style=for-the-badge&labelColor=13203b" height="28" alt="Claude Code: install the plugin"></a>
+  <a href="https://cursor.com/install-mcp?name=nz-legislation&config=eyJ0eXBlIjoic3RkaW8iLCJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIm56LWxlZ2lzbGF0aW9uLW1jcCJdfQ%3D%3D"><img src="https://img.shields.io/badge/Cursor-Add_server-e0bd6e?style=for-the-badge&labelColor=13203b" height="28" alt="Add to Cursor"></a>
+  <a href="https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522nz-legislation%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522nz-legislation-mcp%2522%255D%257D"><img src="https://img.shields.io/badge/VS_Code-Add_server-e0bd6e?style=for-the-badge&labelColor=13203b" height="28" alt="Add to VS Code"></a>
+</p>
+
+<p align="center">
+  Claude Desktop and the plugin ask for your key. For Cursor and VS Code, first save it with
+  <code>npx -y nz-legislation-mcp setup</code> (see <a href="#quick-start">Quick start</a>).
+</p>
+
 Let Claude and other AI assistants search and read New Zealand Acts, Bills and regulations,
 straight from the New Zealand Legislation API, which gives access to the legislation published on
 legislation.govt.nz.
