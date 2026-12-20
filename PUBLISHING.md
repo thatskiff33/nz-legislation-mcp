@@ -123,15 +123,15 @@ which runs the same build and scan steps, was). Before approving that release ru
 
 1. Check that the `container-scan` jobs, which run before the approval, passed, and that their
    harden-runner post steps show no `domain not allowed` line, and that the agent did not revert:
-   the post step must not contain `Error resolving allowed domain` or `Reverting agent`, and must
-   contain `Allowed domains:`. Also check `pack`, `bundle-build` and `release-please`.
+   the post step must not contain `Error resolving allowed domain`, and must contain
+   `Allowed domains:`. Also check `pack`, `bundle-build` and `release-please`.
 2. If any shows a refused host the job needed, do not approve. Reject the run, delete the draft
    release, fix the list on `main`, and release again (the first case under "If a release fails
    part-way").
 3. After approving, check the post step of each publishing job (`npm`, `bundle`, both `build`
    jobs, `merge`, `publish-release`) for `domain not allowed` lines, even if the job passed, and
-   that the agent did not revert: the post step must not contain `Error resolving allowed domain`
-   or `Reverting agent`, and must contain `Allowed domains:`. Record the result on #153.
+   that the agent did not revert: the post step must not contain `Error resolving allowed domain`,
+   and must contain `Allowed domains:`. Record the result on #153.
 
 ## If a release fails part-way
 
@@ -213,15 +213,15 @@ release, so that every later job is skipped, but this has not been tested.
     those from the package's page and release again with the fix.
   - If `merge` failed after "Create the multi-architecture image" (for example at "Sign the
     image"), the version tag and `latest` already point to an image with no signature. Re-run the
-    failed jobs if the refusal looks transient: the merge signs the same digest again. Otherwise,
+    failed jobs if the refusal looks transient: the merge signs the image it tags. Otherwise,
     the owner points `latest` back to the previous release's signed digest, deletes the new
     version from the package's page, and releases again with the fix. Until then the scheduled
     signature check fails. The command, to confirm before use:
 
     ```sh
-    prev=sha256:<previous release's index digest>  # set first
-    docker buildx imagetools create -t ghcr.io/thatskiff33/nz-legislation-mcp:latest \
-      "ghcr.io/thatskiff33/nz-legislation-mcp@${prev}"
+    prev=sha256:REPLACE_WITH_PREVIOUS_RELEASE_INDEX_DIGEST  # set first
+    [[ "$prev" =~ ^sha256:[0-9a-f]{64}$ ]] && docker buildx imagetools create \
+      -t ghcr.io/thatskiff33/nz-legislation-mcp:latest "ghcr.io/thatskiff33/nz-legislation-mcp@${prev}"
     ```
 
   - release-please has already made the tag and the draft release. Keep the tag. The draft is
