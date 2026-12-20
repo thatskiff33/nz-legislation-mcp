@@ -2,8 +2,8 @@
 # any path below: the agents' rule files, the other files AI coding tools load automatically
 # (instruction files and agent configuration, wherever they are), the workflows and other
 # repository configuration, and the files that set what users' machines run (owner decisions of
-# 19 and 20 December 2026, issue #135). Every other pull request is reviewed and merged by agents
-# under AGENTS.md rule 6.
+# 19 and 20 December 2026, issue #135). Since 20 December 2026 the ruleset also requires an
+# approving review on every other pull request, and AGENTS.md rule 6 requires it to be the owner's.
 #
 # A leading slash anchors a pattern at the repository root. A pattern with no other slash, such
 # as AGENTS.md or .claude/, matches that name in any directory, the root included (gitignore
