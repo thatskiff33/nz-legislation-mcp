@@ -1,6 +1,7 @@
-// Code owner guarantees that must not regress (issue #131). The `main` ruleset requires the owner's
-// approving review on pull requests that change a path with a code owner, so taking one of the
-// paths below away from the owner would let agents merge a change to it on their own.
+// Code owner guarantees that must not regress (issues #131 and #163). The `main` ruleset requires
+// the code owner's approving review on pull requests that change a path with a code owner. The
+// owner is the code owner of every path (owner decision, 20 December 2026, #135), so taking a
+// path away from the owner would let a change to it merge without the owner's approval.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -160,10 +161,25 @@ describe(".github/CODEOWNERS", () => {
     expect(unprotected(current)).toEqual([]);
   });
 
+  // Owner decision, 20 December 2026 (#135): the owner approves every pull request, so every
+  // file has the owner as its only code owner and GitHub enforces the approval on every one.
+  it("makes the owner the only code owner of every tracked file", () => {
+    expect(rules(current)[0]).toEqual({ pattern: "*", owners: [OWNER] });
+    expect(TRACKED.filter((path) => ownersOf(current, path).join(" ") !== OWNER)).toEqual([]);
+    const withoutCatchAll = current.replace("* @thatskiff33\n", "");
+    expect(TRACKED.filter((path) => ownersOf(withoutCatchAll, path).join(" ") !== OWNER)).toContain(
+      "src/index.ts",
+    );
+  });
+
   // The check itself, tried on files that would weaken the protection. A catch-all for the owner
   // is not one of them: it would ask for the owner's review on more pull requests, not fewer.
   it.each([
-    ["a path removed", current.replace("/plugins/ @thatskiff33\n", ""), "plugins/new/file"],
+    [
+      "a path removed with the catch-all",
+      current.replace("* @thatskiff33\n", "").replace("/plugins/ @thatskiff33\n", ""),
+      "plugins/new/file",
+    ],
     [
       "a later pattern with another owner",
       `${current}/.github/workflows/ @someone\n`,
