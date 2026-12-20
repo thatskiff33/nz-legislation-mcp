@@ -121,7 +121,7 @@ confirmed on the next release.
 
 ## If a release fails part-way
 
-The GitHub release stays a draft until npm, the bundle and the container are all out, so no
+The GitHub release stays a draft until npm, the bundle, the signatures and the container are all out, so no
 half-finished GitHub release is shown. npm, the bundle and the container wait for the bundle
 build and for `container-scan`, so a failed build, bundle or container scan stops everything
 before anything is published.
@@ -143,6 +143,9 @@ used again. It recommends attaching all assets to the draft before publishing, a
 do. So check the draft's assets before publishing it: after that, a wrong asset needs a new
 version. v1.0.1 and v1.0.2 were published before the setting and are not immutable (read 20
 December 2026).
+
+A run that reached `sign` leaves its signatures in Sigstore's log and its attestation in
+GitHub's store, even if the draft is deleted; a re-run adds another.
 
 The publishing jobs do not all start together (the container `merge` job waits for both builds,
 then on the `release` environment in its turn), so a cancelled run may have published some jobs
@@ -173,9 +176,22 @@ release, so that every later job is skipped, but this has not been tested.
   - Check each file against the SHA-256 printed in the `pack` and `bundle-build` job summaries.
   - Write `SHA256SUMS` for the two files, attach the bundle and `SHA256SUMS` to the draft, then
     publish it (`gh release edit <tag> --draft=false`). If `sign` did not finish, that release
-    has no signature or provenance files; say so in its release notes. If it did, also download
-    its `release-signatures` artifact, check each file against the SHA-256 in its job summary, and
-    attach the three files before publishing.
+    has no signature or provenance files; say so in its release notes. If it did, use the
+    `SHA256SUMS` the bundle job attached if it is on the draft; otherwise write it exactly as the
+    job does, tarball line first, after setting the three variables from the `pack` and
+    `bundle-build` job summaries:
+
+    ```sh
+    tarball_name=...   # the tarball's file name, from the pack job summary
+    tarball_sha=...    # its SHA-256, from the pack job summary
+    bundle_sha=...     # the bundle's SHA-256, from the bundle-build job summary
+    printf '%s  %s\n' "$tarball_sha" "$tarball_name" "$bundle_sha" nz-legislation-mcp.mcpb > SHA256SUMS
+    ```
+
+    Download `release-signatures`, check each file against the SHA-256 in the sign job's
+    summary, then run the README's `cosign verify-blob` for both files and
+    `gh attestation verify … --bundle nz-legislation-mcp.intoto.jsonl`. Attach the three files
+    only if every check passes; otherwise publish without them and say so in the release notes.
 - **A container build failed, or the merge was cancelled:** the image built by any finished leg
   is already in the registry by digest, but untagged and unsigned, so nothing points users at it.
   Re-run the failed jobs (each leg replaces its digest record; the merge checks there are exactly

@@ -76,8 +76,8 @@ Using a different app? Pick your route:
 - **New releases need the owner's approval.** Since 19 December 2026, the release process
   publishes nothing until the project owner approves it on GitHub. Developers can check where the
   npm package and the container image came from (see [Security details](#security-details)).
-  From release 1.1.1 the Claude Desktop bundle is signed too. Releases up to 1.1.0 have a
-  checksum only.
+  Newer releases (expected from 1.1.1) also sign the Claude Desktop bundle. A release without
+  `.sigstore.json` files has a checksum only.
 
 Found a security problem? Please report it privately: see [SECURITY.md](SECURITY.md).
 
@@ -368,17 +368,18 @@ set-up steps have not been checked by hand.
   discovery metadata and public signing keys).
 - Releases: since 19 December 2026, publishing waits for the owner's approval of each release
   run. npm uses trusted publishing with provenance, and the container image is signed, with build
-  provenance (see [Image verification](#image-verification)). From release 1.1.1 the Claude
-  Desktop bundle and `SHA256SUMS` are signed with Sigstore (keyless), with SLSA build provenance
-  (see [Bundle verification](#bundle-verification)). Releases up to 1.1.0 have a checksum only:
-  the bundle's SHA-256 is listed in `SHA256SUMS` on the release. See [PUBLISHING.md](PUBLISHING.md)
+  provenance (see [Image verification](#image-verification)). Releases made after #164
+  (expected to start at 1.1.1) also sign the Claude Desktop bundle and `SHA256SUMS` with Sigstore
+  (keyless), with SLSA build provenance (see [Bundle verification](#bundle-verification)).
+  Releases without those files have a checksum only: the bundle's SHA-256 is listed in
+  `SHA256SUMS` on the release. See [PUBLISHING.md](PUBLISHING.md)
   and [docs/threat-model.md](docs/threat-model.md).
 - Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
 #### Bundle verification
 
-From release 1.1.1, each GitHub release has these files next to `nz-legislation-mcp.mcpb` and
-`SHA256SUMS`:
+Releases made after #164 (expected to start at 1.1.1) have these files next to
+`nz-legislation-mcp.mcpb` and `SHA256SUMS`. Releases without them have a checksum only.
 
 - `nz-legislation-mcp.mcpb.sigstore.json` and `SHA256SUMS.sigstore.json`: Sigstore signatures,
   made by this repository's release workflow (`release.yml`) running on `main`.
@@ -395,7 +396,9 @@ Change `v1.1.1` to the release you downloaded. With cosign 3.1.6 or later:
 
 ```sh
 gh release download v1.1.1 --repo thatskiff33/nz-legislation-mcp \
+  --dir nz-legislation-mcp-v1.1.1 \
   --pattern 'nz-legislation-mcp.mcpb*' --pattern 'SHA256SUMS*' --pattern '*.intoto.jsonl'
+cd nz-legislation-mcp-v1.1.1
 cosign verify-blob nz-legislation-mcp.mcpb \
   --bundle nz-legislation-mcp.mcpb.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -414,7 +417,7 @@ gh attestation verify nz-legislation-mcp.mcpb --repo thatskiff33/nz-legislation-
 `SHA256SUMS.sigstore.json` signs the checksum list the same way (`cosign verify-blob SHA256SUMS
 --bundle SHA256SUMS.sigstore.json` with the same two flags). The identity is `release.yml` on
 `main`, because the release workflow runs when the release pull request is merged to `main`, not
-on the tag. Releases up to 1.1.0 have no signature: check those against `SHA256SUMS` only
+on the tag. A release without these files has no signature: check it against `SHA256SUMS` only
 (`sha256sum --check --ignore-missing SHA256SUMS`).
 
 </details>
