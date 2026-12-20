@@ -26,8 +26,10 @@ A release is bad if it leaks a key, behaves harmfully, or was not built from rev
 
 1. **Stop publishing.** If the release run is still waiting on the `release` environment, the
    owner rejects the approval or cancels the run from the Actions page (PUBLISHING.md). A job
-   that is not approved publishes nothing. Then the owner sets the repository variable
-   `RELEASE_ENABLED` to anything other than `true`: every job in `release.yml` depends on the
+   that is not approved publishes nothing. Each release asks for two approvals. The second, for
+   the container `merge` job, comes when npm and the bundle may already be out, and can still be
+   rejected then (PUBLISHING.md, "Two approvals per release"). Then the owner sets the repository
+   variable `RELEASE_ENABLED` to anything other than `true`: every job in `release.yml` depends on the
    `release-please` job, which runs only when it is `true`, so no new release starts. Set it back
    once the fix is ready.
 2. **Record it.** An agent or the owner opens an issue labelled `security` with what is known

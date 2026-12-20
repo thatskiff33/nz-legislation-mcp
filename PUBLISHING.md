@@ -3,8 +3,8 @@
 Releases are prepared automatically. Merging the release pull request starts a release but
 publishes no package, bundle or image: each publishing job waits on the `release` environment
 until the owner has approved it and a 30-minute timer has run (owner decision, 19 December 2026).
-A waiting run can be cancelled, or its approval rejected, from the Actions page before anything
-leaves GitHub. The merge does make the Git tag public and moves the Claude Code plugin's pin on
+The owner approves twice in each release (see "Approving the release run"). A waiting run can
+be cancelled, or its approval rejected, from the Actions page before anything leaves GitHub. The merge does make the Git tag public and moves the Claude Code plugin's pin on
 `main` to the new version, which is not on npm until the approved `npm` job has run.
 
 ## How a release works
@@ -30,8 +30,8 @@ leaves GitHub. The merge does make the Git tag public and moves the Claude Code 
      `release` environment, so it runs before that environment's gates, and its result is on
      the workflow run page before any publishing job asks to start. npm, the bundle and the
      container each need it: if either architecture fails to build or fails its scan, none of
-     them starts and nothing is published (#136; added on 19 December 2026 and not yet run in a
-     release).
+     them starts and nothing is published (#136; added on 19 December 2026; it ran and passed in
+     release 1.1.1).
    - `bundle-build` (no publishing rights) verifies the tarball against that checksum and builds
      the Claude Desktop bundle from it with the standard `zip` command: no third-party tool runs
      in a release. It cannot change what npm publishes: tampering with the tarball artifact fails
@@ -40,8 +40,9 @@ leaves GitHub. The merge does make the Git tag public and moves the Claude Code 
      `release.yml`, and in `container.yml` the two `build` jobs (one for each architecture) and `merge`. Each
      waits there for the owner's approval and the 30-minute timer, and publishes nothing until
      both have passed (see "Approving the release run"). `merge` starts only when both builds
-     have finished, so it reaches the gate after the others. Cancelling the workflow run, or
-     rejecting the approval, while a job waits stops that job before it publishes. The npm and
+     have finished, so it reaches the gate after the others, with its own 30-minute timer, and
+     needs a second approval. Cancelling the workflow run, or rejecting the approval, while a job
+     waits stops that job before it publishes. The npm and
      bundle jobs install nothing, run no project tooling, and verify every file against the
      job-output checksums before using it (the sign job verifies them too, and installs only
      cosign):
@@ -58,7 +59,8 @@ leaves GitHub. The merge does make the Git tag public and moves the Claude Code 
        `nz-legislation-mcp.mcpb.sigstore.json`, `SHA256SUMS.sigstore.json` and
        `nz-legislation-mcp.intoto.jsonl` to `publish-release` as an artifact, with their SHA-256
        as job outputs. Signing writes to Sigstore's public transparency log and to GitHub's
-       attestation store, and neither can be undone, so it waits for the same approval.
+       attestation store, and neither can be undone, so it waits for the same approval as npm and
+       the bundle.
      - Container: each architecture (`linux/amd64`, `linux/arm64`) is built from the release tag
        on its own native runner (inside BuildKit, without access to the publishing credentials),
        scanned, and pushed by digest with an SBOM and provenance. This is a second build and a
@@ -88,7 +90,8 @@ administrators cannot bypass the environment's rules (settings read on 19 Decemb
 Before approving, check:
 
 - The run is the `Release` workflow on `main` for the release pull request's merge commit, and
-  the waiting jobs are the publishing jobs named in step 3.
+  the waiting jobs are the publishing jobs named in step 3 (the first prompt) or the container
+  `merge` job (the second prompt).
 - The tag points at that merge commit.
 - That pull request records an independent review that signed off, the owner's approval, shown by GitHub on its final commit, and the merge decision
   (AGENTS.md, rule 6).
@@ -102,13 +105,38 @@ a workflow may wait up to 30 days on environment approvals, and that rejecting a
 workflow (both read 19 December 2026). The tag and the draft release exist by then, so follow
 "If a release fails part-way". GitHub's documentation also says the timer delays a job "for a
 specific amount of time after the job is initially triggered", so an approval given more than 30
-minutes after the job was triggered may start it at once (read 19 December 2026; not yet
-observed).
+minutes after the job was triggered may start it at once (read 19 December 2026). Release 1.1.1
+fits this: `merge` was queued about 53 minutes after its timer ended (see below).
 
-Not yet observed (19 December 2026): no release has run since the required reviewer was added, so
-the order in which GitHub applies the approval and the timer, whether `merge` asks for a second
-approval, and whether re-running a failed publishing job asks for approval again are still to be
-confirmed on the next release.
+### Two approvals per release
+
+Expect two "Review deployments" prompts on the run's page in each release:
+
+1. The first, for `npm`, `bundle`, `sign` and the two container `build` jobs. They reach the
+   `release` environment together, once `pack`, `bundle-build` and `container-scan` have passed.
+2. The second, for the container `merge` job, which tags and signs the multi-architecture image.
+   It reaches the environment only after both builds have finished, and has its own 30-minute
+   timer.
+
+Until the second is approved and `merge` has run, `publish-release` does not start: the GitHub
+release stays a draft, and `latest` stays on the previous release's image. npm and the bundle
+may already be out by then, so approve the second prompt soon after the first jobs finish, or
+follow "If a release fails part-way" if you reject it.
+
+Seen in release 1.1.1 (run 50591144611, 20 December 2026; read from the run's approvals, jobs and
+deployments through GitHub's API):
+
+- The five jobs of the first prompt began waiting at 06:29:52 UTC. The owner approved them in
+  one approval, and they were queued at 06:59:53 UTC, when the timer ended.
+- The builds finished at 07:01:03 and 07:01:17 UTC. `merge` began waiting at 07:01:18 UTC, as a
+  separate deployment with its own timer, and needed a second approval from the owner. It was
+  queued at 08:24:33 UTC and ran, then `publish-release` published the release at 08:25:54 UTC.
+- The approvals API lists the owner's two approvals (one covering five jobs, one covering
+  `merge`) and six timer entries, but gives no times. The rest is inferred from the queue times:
+  the first five jobs started when their timer ended, so the owner had approved them by then;
+  `merge` was queued about 53 minutes after its timer ended, which fits an approval given then.
+
+Still to be confirmed: whether re-running a failed publishing job asks for approval again.
 
 ## Known limits
 
@@ -182,8 +210,8 @@ A run that reached `sign` leaves its signatures in Sigstore's log and its attest
 GitHub's store, even if the draft is deleted; a re-run adds another.
 
 The publishing jobs do not all start together (the container `merge` job waits for both builds,
-then on the `release` environment in its turn), so a cancelled run may have published some jobs
-already. Use the second case below if npm published, even if another job failed or was
+then on the `release` environment in its turn, for the second approval), so a cancelled run may
+have published some jobs already. Use the second case below if npm published, even if another job failed or was
 cancelled.
 
 Where this section says to re-run, use "Re-run failed jobs" on the workflow run, not "Re-run all

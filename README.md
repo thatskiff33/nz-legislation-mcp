@@ -542,7 +542,7 @@ for the owner's approval.
   and [docs/threat-model.md](docs/threat-model.md).
 - Verify your install: [docs/verify.md](docs/verify.md) shows how to check the npm package's
   signatures and provenance, the container image's signature, and the bundle against
-  `SHA256SUMS`, with the results for 1.1.0.
+  `SHA256SUMS`, with the results for 1.1.0, and the bundle signature checks for 1.1.1.
 - Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
 </details>

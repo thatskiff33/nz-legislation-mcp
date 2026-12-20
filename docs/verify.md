@@ -5,6 +5,9 @@ the one this repository's release workflow built. Each section ends with the res
 its commands against release 1.1.0 on 20 December 2026 (NZDT), after it was published at 15:38
 NZDT in workflow run
 [50564984553](https://github.com/thatskiff33/nz-legislation-mcp/actions/runs/50564984553).
+The bundle section also has the result for release 1.1.1, the first with signed bundle files,
+published at 21:25 NZDT the same day in workflow run
+[50591144611](https://github.com/thatskiff33/nz-legislation-mcp/actions/runs/50591144611).
 
 ## npm
 
@@ -160,3 +163,28 @@ Result for 1.1.0, 20 December 2026, GitHub CLI 2.107.0:
 - `gh release verify v1.0.1` failed with
   `no attestations for tag v1.0.1 (sha1:00bb0a698cf1b0b8564387fb30eacbe819a13a67)`. v1.0.2 gives
   the same.
+
+Result for 1.1.1, 20 December 2026, cosign 3.1.6 (downloaded from its GitHub release; checksum
+matched `318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6`) and GitHub CLI
+2.107.0. The README's [Bundle verification](../README.md#bundle-verification) commands ran as
+written:
+
+- `gh release download v1.1.1` fetched `nz-legislation-mcp.mcpb`, `SHA256SUMS`, both
+  `.sigstore.json` files and `nz-legislation-mcp.intoto.jsonl`.
+- `sha256sum --check --ignore-missing SHA256SUMS` reported `nz-legislation-mcp.mcpb: OK`
+  (`5cd5e4efb84f3107e0ad45151c8938c6bfd77dab164d20f753b13d6cba635094`).
+- The npm tarball (`npm pack nz-legislation-mcp@1.1.1`) also matched its line in `SHA256SUMS`
+  (`f992a331619ab7a6b07bfba39937294ca7299982cca471a38064835c210f626a`).
+- `cosign verify-blob` reported `Verified OK` (exit 0) for the bundle and for `SHA256SUMS`, with
+  the identity `release.yml@refs/heads/main` and the issuer
+  `https://token.actions.githubusercontent.com`.
+- The same command with `container.yml` in place of `release.yml` in the identity failed, as it
+  should, naming the identity it found (`release.yml@refs/heads/main`). Checking `SHA256SUMS`
+  against the bundle's signature file also failed (`invalid signature`).
+- `gh attestation verify` for the bundle passed, both from GitHub's attestation store and with
+  `--bundle nz-legislation-mcp.intoto.jsonl` ("Verification succeeded!", 1 attestation, build
+  and signer workflow `.github/workflows/release.yml@refs/heads/main`). The same check for
+  `SHA256SUMS` with `--bundle` also passed. The attestation is SLSA provenance v1 for both files,
+  from commit `9aa346a63a29ec8d95f6a2e984ee8b101ebfd495` in release run 50591144611.
+- `gh release verify v1.1.1` reported "Release v1.1.1 verified!", resolving the tag to commit
+  `9aa346a63a29ec8d95f6a2e984ee8b101ebfd495`.
