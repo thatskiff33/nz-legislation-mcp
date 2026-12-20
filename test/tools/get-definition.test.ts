@@ -221,6 +221,26 @@ describe("get_definition", () => {
     expect(out.notes.some((n) => n.includes("is listed with other terms"))).toBe(false);
   });
 
+  it("names a paragraph for the last item of a list, after its and or or", async () => {
+    // As in the Tax Administration Act's "earnings as an employee, employer, private domestic
+    // worker, and self-employed person" (LMS185675): the last item follows ", and".
+    const xml = `<act><body>${[
+      `<def-para id="DLM900003"><para><text><def-term>earnings as an employee, employer, private domestic worker, and self-employed person</def-term> means x</text></para></def-para>`,
+      `<def-para id="DLM900004"><para><text><def-term>s</def-term>, in u, v, or w, means y</text></para></def-para>`,
+    ].join("")}</body></act>`;
+    const d = itaDeps(2, xml);
+    const last = await getDefinition.run(
+      { version_id: ITA, term: "self-employed person" },
+      d,
+      signal,
+    );
+    expect(last.suggestions).toEqual([
+      "earnings as an employee, employer, private domestic worker, and self-employed person",
+    ]);
+    const qualified = await getDefinition.run({ version_id: ITA, term: "w" }, d, signal);
+    expect(qualified.suggestions[0]).toBe("s");
+  });
+
   it("lists more than 10 paragraphs that list the term, then says there are more", async () => {
     const paras = Array.from(
       { length: 11 },
