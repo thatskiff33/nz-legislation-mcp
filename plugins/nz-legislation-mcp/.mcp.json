@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "nz-legislation-mcp@1.1.1"
+        "nz-legislation-mcp@1.2.0"
       ],
       "env": {
         "LEGISLATION_NZ_API_KEY": "${user_config.legislation_nz_api_key}"
