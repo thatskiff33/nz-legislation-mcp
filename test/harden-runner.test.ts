@@ -165,6 +165,33 @@ describe("harden-runner in every workflow", () => {
     }
   });
 
+  it("reads each allow-list from the raw file: every line is one host:port at the list's indent", () => {
+    // The parser drops comment lines, but inside a `>` block a line starting with "#" is text,
+    // and harden-runner would allow it as a host. So the lists are also read from the file as it
+    // is, comments included: each line under `allowed-endpoints: >` must be one host:port, at
+    // exactly two spaces deeper than the key, up to the first line at the key's indent or less.
+    let lists = 0;
+    for (const file of files) {
+      const lines = read(`.github/workflows/${file}`).split("\n");
+      lines.forEach((line, i) => {
+        const key = /^( *)allowed-endpoints: >$/u.exec(line);
+        if (key === null) return;
+        lists += 1;
+        const indent = (key[1] ?? "").length;
+        const host = new RegExp(
+          `^ {${String(indent + 2)}}[a-z0-9-]+(?:\\.[a-z0-9-]+)+:\\d{1,5}$`,
+          "u",
+        );
+        for (const body of lines.slice(i + 1)) {
+          if (body.trim() !== "" && body.length - body.trimStart().length <= indent) break;
+          expect(body, `${file} line ${String(i + 1)}`).toMatch(host);
+        }
+      });
+    }
+    // One list per job in block mode, so none is read only by the parser.
+    expect(lists).toBe(Object.values(ALLOWED).flatMap((byJob) => Object.keys(byJob)).length);
+  });
+
   it("keeps the release workflows in audit mode until #153", () => {
     for (const [file, expected] of Object.entries(AUDIT_UNTIL_153)) {
       const found =
