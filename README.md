@@ -247,7 +247,7 @@ Seven read-only tools to search, read, compare and check your quota, plus resour
 | Tool                    | What it does                                                                                                  |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `search_legislation`    | Find Acts, Bills, secondary legislation and amendment papers by title, full text or filters.                  |
-| `get_legislation`       | One work or version, including the version in force on a past date (`as_at`).                                 |
+| `get_legislation`       | Metadata and links (not the text) for one version, including the version in force on a past date (`as_at`).   |
 | `list_versions`         | The point-in-time version history of a work.                                                                  |
 | `get_table_of_contents` | Parts, subparts, sections and schedules, each with its provision ID where it has one.                         |
 | `get_provision_text`    | The text of a section, schedule clause or schedule (or, by its ID, a part or subpart), from the official XML. |

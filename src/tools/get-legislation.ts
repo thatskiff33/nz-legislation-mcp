@@ -46,6 +46,16 @@ const OutputSchema = z.object({
 
 type Output = z.output<typeof OutputSchema>;
 
+/**
+ * Says the result is not the text, so a model does not treat the links as the Act itself (#178).
+ * Provisional IDs (agency pilot records) have no official XML, so the text tools cannot read them.
+ */
+function textNote(versionId: string): string {
+  return isProvisional(versionId)
+    ? "This result is metadata and links, not the text. The text tools cannot read this record; use its links."
+    : "This result is metadata and links, not the text. Read the wording with get_table_of_contents and get_provision_text.";
+}
+
 /** Types whose versions are parliamentary stages rather than law in force. */
 const STAGES = new Set<string>(STAGE_TYPES);
 /** Current statuses that mean the work may not have been in force on a later as_at. */
@@ -101,6 +111,7 @@ export const getLegislation = defineTool({
   title: "Get a version of NZ legislation",
   description: [
     "Get metadata and links for one version of a piece of NZ legislation.",
+    "It does not return the text: get_table_of_contents gives the structure and get_provision_text the wording.",
     "Pass work_id (from search_legislation) for the version as at a date (as_at, default today in New Zealand), or pass a specific version_id.",
     "A version dated D shows the law as at D; amendments made later with retrospective effect are not included, so check newer versions for past tax years.",
     "For bills, versions are parliamentary stages, not law in force.",
@@ -115,7 +126,7 @@ export const getLegislation = defineTool({
     const output = describe(
       selected.record,
       { as_at: selected.asAt, is_latest: selected.isLatest, newer },
-      [OFFICIAL_SOURCE_NOTE, ...selected.notes],
+      [OFFICIAL_SOURCE_NOTE, textNote(selected.record.version_id), ...selected.notes],
     );
     return { ...output, notes: [...output.notes, ...cacheNotes(tracker, deps.now())] };
   },

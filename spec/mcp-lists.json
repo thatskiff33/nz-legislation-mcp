@@ -331,7 +331,7 @@
       {
         "name": "get_legislation",
         "title": "Get a version of NZ legislation",
-        "description": "Get metadata and links for one version of a piece of NZ legislation. Pass work_id (from search_legislation) for the version as at a date (as_at, default today in New Zealand), or pass a specific version_id. A version dated D shows the law as at D; amendments made later with retrospective effect are not included, so check newer versions for past tax years. For bills, versions are parliamentary stages, not law in force.",
+        "description": "Get metadata and links for one version of a piece of NZ legislation. It does not return the text: get_table_of_contents gives the structure and get_provision_text the wording. Pass work_id (from search_legislation) for the version as at a date (as_at, default today in New Zealand), or pass a specific version_id. A version dated D shows the law as at D; amendments made later with retrospective effect are not included, so check newer versions for past tax years. For bills, versions are parliamentary stages, not law in force.",
         "inputSchema": {
           "type": "object",
           "properties": {
