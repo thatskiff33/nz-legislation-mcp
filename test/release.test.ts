@@ -150,14 +150,23 @@ describe("release workflow", () => {
     // checks a file against a job output and then sends it on, every step up to and including
     // the publish or upload has exactly these keys (no `if`, no `continue-on-error`, and nothing
     // such as `shell` or `working-directory` that could turn the check into a no-op), and so has
-    // the job itself. The check compares against the job output exactly as written here, not a
-    // literal or a file in the artefact, and the publish or upload sends the file it checked.
+    // the job itself, and each of those steps uses the action it uses today (any commit). The
+    // check compares against the job output exactly as written here, not a literal or a file in
+    // the artefact; that output is the hash its own job computed; and the publish or upload sends
+    // the file it checked. The pack job's checks before packing cannot be skipped either.
     const env = (step: string): string[] =>
       nested(`        ${step}`, "env", 8).map((line) => line.trim());
     const run = (step: string): string[] =>
       runLines(`        ${step}`)
         .map(({ text }) => text.trim())
         .filter((text) => text !== "");
+    // The action a step uses, without its commit (so a Dependabot bump passes), or null for a
+    // run step. The commit must still be a full SHA with the version in a comment.
+    const action = (step: string): string | null => {
+      const uses = /(?:^|\n {8})uses: (\S+)@[0-9a-f]{40} # v\d+\.\d+\.\d+(?:\n|$)/u.exec(step);
+      if (uses === null && stepKeys(step).includes("uses")) throw new Error(`not pinned: ${step}`);
+      return uses?.[1] ?? null;
+    };
     const tarballCheck = {
       env: [
         "TARBALL: ${{ needs.pack.outputs.tarball }}",
@@ -184,6 +193,25 @@ describe("release workflow", () => {
         // The bundle is built from the checked tarball, and that build is what is uploaded.
         reads: (step: string): boolean => step.startsWith("id: bundle"),
         readsEnv: ["TARBALL: ${{ needs.pack.outputs.tarball }}"],
+        readsRun: [
+          "|",
+          'scripts/build-mcpb.sh "npm-tarball/$TARBALL"',
+          "mkdir -p desktop-bundle",
+          "mv dist/nz-legislation-mcp.mcpb desktop-bundle/",
+          `sha="$(sha256sum -- desktop-bundle/nz-legislation-mcp.mcpb | cut -d' ' -f1)"`,
+          'echo "sha256=$sha" >> "$GITHUB_OUTPUT"',
+          'echo "Claude Desktop bundle: nz-legislation-mcp.mcpb sha256 $sha" >> "$GITHUB_STEP_SUMMARY"',
+        ],
+        actions: [
+          "step-security/harden-runner",
+          "actions/checkout",
+          "pnpm/action-setup",
+          "actions/setup-node",
+          "actions/download-artifact",
+          null,
+          null,
+          "actions/upload-artifact",
+        ],
       },
       {
         name: "npm",
@@ -199,6 +227,16 @@ describe("release workflow", () => {
         sends: (step: string): boolean => run(step).some((line) => line.startsWith("npm publish ")),
         reads: (step: string): boolean => run(step).some((line) => line.startsWith("npm publish ")),
         readsEnv: ["TARBALL: ${{ needs.pack.outputs.tarball }}"],
+        readsRun: [
+          'npm publish "./npm-tarball/$TARBALL" --access public --provenance --ignore-scripts',
+        ],
+        actions: [
+          "step-security/harden-runner",
+          "actions/download-artifact",
+          null,
+          "actions/setup-node",
+          null,
+        ],
       },
       {
         name: "bundle",
@@ -228,10 +266,20 @@ describe("release workflow", () => {
         },
         sends: (step: string): boolean =>
           run(step).some((line) => line.startsWith("gh release upload ")),
-        // The upload names the checked files by path (pinned below), and reads no other output.
+        // The upload names the checked files by path, and reads no other job output.
         reads: (step: string): boolean =>
           run(step).some((line) => line.startsWith("gh release upload ")),
         readsEnv: ["GH_TOKEN: ${{ github.token }}", "TAG: ${{ needs.release-please.outputs.tag }}"],
+        readsRun: [
+          'gh release upload "$TAG" assets/nz-legislation-mcp.mcpb assets/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"',
+        ],
+        actions: [
+          "step-security/harden-runner",
+          "actions/download-artifact",
+          "actions/download-artifact",
+          null,
+          null,
+        ],
       },
     ];
     for (const expected of guarded) {
@@ -250,6 +298,7 @@ describe("release workflow", () => {
         expect(stepKeys(step), `${name}: ${step}`).not.toContain("continue-on-error");
       }
       expect(upToSend.map(stepKeys), name).toEqual(expected.stepKeys);
+      expect(upToSend.map(action), name).toEqual(expected.actions);
 
       // One check, after every download and before the publish or upload, reading the job output.
       const checks = all.filter((step) => step.startsWith("name: Verify "));
@@ -269,10 +318,56 @@ describe("release workflow", () => {
       const readAt = all.findIndex(expected.reads);
       expect(readAt, name).toBeGreaterThan(checkAt);
       expect(env(all[readAt] ?? ""), name).toEqual(expected.readsEnv);
+      expect(run(all[readAt] ?? ""), name).toEqual(expected.readsRun);
     }
-    // The release gets the files just checked (npm's publish command is pinned in its own test).
-    expect(run(steps(job("bundle")).at(-1) ?? "")).toEqual([
-      'gh release upload "$TAG" assets/nz-legislation-mcp.mcpb assets/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"',
+    // The job outputs the checks compare against are the hashes computed in those jobs, not a
+    // literal: bundle-build's is computed in the step pinned above, pack's in the step below.
+    expect(nested(job("pack"), "outputs", 4)).toEqual([
+      "      tarball: ${{ steps.pack.outputs.tarball }}",
+      "      sha256: ${{ steps.pack.outputs.sha256 }}",
+    ]);
+    expect(nested(job("bundle-build"), "outputs", 4)).toEqual([
+      "      sha256: ${{ steps.bundle.outputs.sha256 }}",
+    ]);
+    // The release is checked before it is packed, no pack step can be skipped, and the hash is
+    // taken of the tarball just packed.
+    const pack = steps(job("pack"));
+    expect(pack.map(stepKeys)).toEqual([
+      ["uses", "with"],
+      ["uses", "with"],
+      ["uses"],
+      ["uses", "with"],
+      ["run"],
+      ["run"],
+      ["run"],
+      ["id", "run"],
+      ["uses", "with"],
+    ]);
+    expect(pack.slice(4, 7).map(run)).toEqual([
+      ["pnpm install --frozen-lockfile"],
+      ["pnpm check"],
+      ["node scripts/sync-release-files.mjs --check"],
+    ]);
+    expect(pack.map(action)).toEqual([
+      "step-security/harden-runner",
+      "actions/checkout",
+      "pnpm/action-setup",
+      "actions/setup-node",
+      null,
+      null,
+      null,
+      null,
+      "actions/upload-artifact",
+    ]);
+    expect(run(pack[7] ?? "")).toEqual([
+      "|",
+      "mkdir -p npm-tarball",
+      "pnpm pack --pack-destination npm-tarball",
+      'tarball="$(cd npm-tarball && ls -- *.tgz)"',
+      `sha="$(sha256sum -- "npm-tarball/$tarball" | cut -d' ' -f1)"`,
+      'echo "tarball=$tarball" >> "$GITHUB_OUTPUT"',
+      'echo "sha256=$sha" >> "$GITHUB_OUTPUT"',
+      'echo "npm tarball: $tarball sha256 $sha" >> "$GITHUB_STEP_SUMMARY"',
     ]);
   });
 
