@@ -448,7 +448,12 @@ describe("release workflow", () => {
         step.replace("ref: ${{ inputs.tag }}", "ref: ${{ needs.release-please.outputs.tag }}"),
       );
     const prePublish = steps(job("container-scan"));
-    expect(prePublish).toEqual(expected);
+    // Except the first step, harden-runner: each job has its own allow-list (#153; the publishing
+    // job also pushes to ghcr.io), pinned in ./harden-runner.test.ts.
+    expect(prePublish[0]?.split("\n")[0]).toBe(expected[0]?.split("\n")[0]);
+    expect(prePublish[0]).toContain("step-security/harden-runner@");
+    expect(prePublish.slice(1)).toEqual(expected.slice(1));
+    expect(prePublish.length).toBe(expected.length);
     // Equal is not enough: both could be weakened together. So each step's own keys are pinned.
     // None has `if`, `continue-on-error` or a step-level `env`, except the Trivy install's two
     // variables, so no step can be switched off and no setting can reach Trivy another way.
