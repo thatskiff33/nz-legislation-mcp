@@ -30,8 +30,7 @@ on a past date, and compare two versions. For example, you could ask:
 Results include links to the dated version on legislation.govt.nz where the website has one, so
 you can check what the assistant tells you. It reads legislation only: it does not cover case law
 or commentary. It is an independent project, not a service of the Parliamentary Counsel Office
-(PCO), and its results are not legal advice, so check the official version on
-[legislation.govt.nz](https://www.legislation.govt.nz) before you rely on anything.
+(PCO). The official version is on [legislation.govt.nz](https://www.legislation.govt.nz).
 
 ## Getting started
 
@@ -388,5 +387,4 @@ Licensed under Apache-2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE). Contribu
 The legislation data comes from the New Zealand Legislation API and `www.legislation.govt.nz`,
 operated by the Parliamentary Counsel Office. This is an unofficial client: it is not produced,
 endorsed or supported by PCO or the New Zealand Government. The official source is
-[legislation.govt.nz](https://www.legislation.govt.nz), and nothing this tool returns is legal
-advice.
+[legislation.govt.nz](https://www.legislation.govt.nz).
