@@ -1,24 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-labelledby="banner-title banner-desc">
   <title id="banner-title">nz-legislation-mcp</title>
   <desc id="banner-desc">Search and read New Zealand legislation from your AI assistant. For Claude and other AI assistants.</desc>
-  <!-- An opaque dark panel, so the banner reads the same on GitHub's light and dark themes and on npm. -->
+  <!-- An opaque panel, so the banner reads the same on GitHub's light and dark themes and on npm. -->
   <defs>
     <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0b2233"/>
-      <stop offset="1" stop-color="#103a4c"/>
+      <stop offset="0" stop-color="#13203b"/>
+      <stop offset="1" stop-color="#1c2c4f"/>
     </linearGradient>
   </defs>
-  <rect x="1" y="1" width="1278" height="318" rx="24" fill="url(#panel)" stroke="#2b5a6e" stroke-width="2"/>
+  <rect x="1" y="1" width="1278" height="318" rx="24" fill="url(#panel)" stroke="#34466e" stroke-width="2"/>
   <!-- A plain document with a section sign. Generic, with no crest, logo or official mark. -->
   <g transform="translate(96 64)">
-    <path d="M14 0h92l38 38v140a14 14 0 0 1-14 14H14A14 14 0 0 1 0 178V14A14 14 0 0 1 14 0z" fill="#16475b" stroke="#5eead4" stroke-width="3"/>
-    <path d="M106 0v24a14 14 0 0 0 14 14h24" fill="none" stroke="#5eead4" stroke-width="3"/>
-    <text x="72" y="128" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="96" fill="#5eead4">§</text>
-    <path d="M28 154h88M28 170h60" stroke="#8fb3c2" stroke-width="5" stroke-linecap="round"/>
+    <path d="M14 0h92l38 38v140a14 14 0 0 1-14 14H14A14 14 0 0 1 0 178V14A14 14 0 0 1 14 0z" fill="#1f3157" stroke="#d4ae5c" stroke-width="3"/>
+    <path d="M106 0v24a14 14 0 0 0 14 14h24" fill="none" stroke="#d4ae5c" stroke-width="3"/>
+    <text x="72" y="128" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="96" fill="#d4ae5c">§</text>
+    <path d="M28 154h88M28 170h60" stroke="#8a97b4" stroke-width="5" stroke-linecap="round"/>
   </g>
   <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
-    <text x="292" y="140" font-size="60" font-weight="700" fill="#ffffff">nz-legislation-mcp</text>
-    <text x="292" y="192" font-size="28" fill="#d5e2ea">Search and read New Zealand legislation from your AI assistant</text>
-    <text x="292" y="244" font-size="21" font-weight="600" fill="#5eead4" letter-spacing="0.5">For Claude and other AI assistants</text>
+    <text x="292" y="140" font-size="60" font-weight="700" fill="#f7f1e3">nz-legislation-mcp</text>
+    <text x="292" y="192" font-size="28" fill="#ddd6c4">Search and read New Zealand legislation from your AI assistant</text>
+    <text x="292" y="244" font-size="21" font-weight="600" fill="#d4ae5c" letter-spacing="0.5">For Claude and other AI assistants</text>
   </g>
 </svg>
