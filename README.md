@@ -12,7 +12,8 @@
 </p>
 
 Let Claude and other AI assistants search and read New Zealand Acts, Bills and regulations,
-straight from the New Zealand Legislation API.
+straight from the New Zealand Legislation API, which gives access to the legislation published on
+legislation.govt.nz.
 
 ## What it does
 
@@ -24,7 +25,7 @@ on a past date, and compare two versions. For example, you could ask:
 - "Quote the section of the Residential Tenancies Act 1986 that deals with bonds."
 - "What did section CB 6 of the Income Tax Act 2007 say on 1 April 2010?"
 - "What has changed in that section since then?"
-- "How many Legislation API requests do I have left today?"
+- "Show me the table of contents of the Secondary Legislation Act 2021."
 
 Results include links to the dated version on legislation.govt.nz where the website has one, so
 you can check what the assistant tells you. It reads legislation only: it does not cover case law
@@ -42,16 +43,17 @@ or commentary.
    this on its [developer page](https://www.legislation.govt.nz/developer-api/)). To use the API
    you must agree to PCO's
    [terms of use](https://www.legislation.govt.nz/learn-more/legislation-data/api-terms-of-use/).
-   The key is personal: the terms do not allow it to be shared.
-2. **Install.** Download `nz-legislation-mcp.mcpb` from the
-   [latest release](https://github.com/thatskiff33/nz-legislation-mcp/releases/latest) and open
-   the file.
+   The key is personal: the terms do not allow it to be shared. You will need the key in step 3.
+2. **Install.** Open the
+   [latest release](https://github.com/thatskiff33/nz-legislation-mcp/releases/latest) page and,
+   under Assets, click `nz-legislation-mcp.mcpb` to download it. Then open the downloaded file with
+   Claude Desktop, and follow its prompts to install it.
 3. **Paste your key.** Claude Desktop asks for your API key and stores it securely. You do not need
    to run any commands.
 4. **Restart Claude Desktop and try it.** Ask one of the example questions above.
 
-The bundle holds its own copy of the server, from the release you downloaded. To move to a newer
-release, install the bundle from that release.
+The file you downloaded contains a fixed copy of this tool and does not update itself. To move to a
+newer release, download the file from that release and open it in the same way.
 
 Using a different app? Pick your route:
 
@@ -62,23 +64,24 @@ Using a different app? Pick your route:
 | The ChatGPT desktop app, Codex CLI, Cursor, VS Code, Gemini CLI     | [docs/clients.md](docs/clients.md)                                    |
 | ChatGPT on the web, Claude on the web or mobile, Grok (the xAI API) | A self-hosted endpoint: [docs/self-hosting.md](docs/self-hosting.md)  |
 
-## How it keeps you safe
+## How it handles your key and data
 
 - **It only reads.** Every tool looks legislation up. None of them can change anything.
 - **Your key goes only to PCO.** It is sent only to PCO's Legislation API
-  (`api.legislation.govt.nz`). It is never logged, put in a web address or handed to the AI
-  assistant.
+  (`api.legislation.govt.nz`). It is never logged, put in a web address or included in what the tools send back
+  to your AI assistant.
 - **It talks only to the legislation websites.** It fetches from `api.legislation.govt.nz` and
   `www.legislation.govt.nz`, and nowhere else (a self-hosted server also contacts your own sign-in
   provider).
-- **Results are kept in memory only.** To answer faster and save your daily allowance of API
-  requests, it reuses results for up to 24 hours, and the text of a dated version for up to 7
+- **Results are kept in memory only.** From release 1.1.0, to answer faster and save your daily
+  allowance of API requests, it reuses results for up to 24 hours, and the text of a dated version for up to 7
   days. Nothing is written to disk, and the copy is gone when the server stops. You can ask for a
   fresh answer, change these times, or turn this off: see
   [Caching and freshness](#caching-and-freshness).
-- **Releases are checked before they go out.** Since 19 December 2026, each release is published
-  only after the project owner approves it. The npm package is published with provenance, and the
-  container image is signed with Sigstore.
+- **New releases need the owner's approval.** Since 19 December 2026, the release process
+  publishes nothing until the project owner approves it on GitHub. Developers can check where the
+  npm package and the container image came from (see [Security and privacy](#security-and-privacy)).
+  The Claude Desktop bundle is not signed.
 
 Found a security problem? Please report it privately: see [SECURITY.md](SECURITY.md).
 
@@ -88,8 +91,8 @@ Found a security problem? Please report it privately: see [SECURITY.md](SECURITY
 
 Everything from here on is for people who use a command line, run their own server, or want the
 detail. The server works with Claude, ChatGPT and Codex, Cursor, Grok and other MCP (Model Context
-Protocol) clients. This README describes release 1.1.0; response caching and provision IDs are new
-in 1.1.0 (see [CHANGELOG.md](CHANGELOG.md)).
+Protocol) clients. This README describes release 1.1.0. Response caching and provision IDs are new in
+that release (see [CHANGELOG.md](CHANGELOG.md)), and earlier releases do not have them.
 
 ### Ways to install
 
@@ -280,10 +283,11 @@ made regularly, and are usually minor fixes or updates to references (see
   stops. A self-hosted endpoint has one cache, used by every account you let in (which should
   be only you, because the API key is personal).
 - Having the cache on by default, the 24-hour and 7-day lifetimes, and one cache per self-hosted
-  endpoint are this project's own choices, made by its owner on 18 December 2026. What PCO has
-  said about caching, and the question that is still open (whether different terms apply to the
-  XML served from `www.legislation.govt.nz`, which this server reads provision text from), are
-  recorded in [docs/api-notes.md](docs/api-notes.md).
+  endpoint are this project's own choices, made by its owner on 18 December 2026. PCO has not
+  commented on them: what it said about caching was in reply to an earlier proposal for a
+  shorter-lived cache, off by default. That reply, and the question that is still open (whether
+  different terms apply to the XML served from `www.legislation.govt.nz`, which this server reads
+  provision text from), are recorded in [docs/api-notes.md](docs/api-notes.md).
 
 </details>
 
@@ -315,7 +319,7 @@ for Docker Compose with Caddy, provider recipes (Auth0, Keycloak) and troublesho
 
 ### Verify the container image
 
-Release images are published (from 1.0.1) to `ghcr.io/thatskiff33/nz-legislation-mcp` for
+Release images are published, from 1.0.1 (1.0.2 has none: see [PUBLISHING.md](PUBLISHING.md)), to `ghcr.io/thatskiff33/nz-legislation-mcp` for
 `linux/amd64` and `linux/arm64`, signed with Sigstore cosign (keyless), with an SBOM and build
 provenance. Verify the signature of the digest you will run, with cosign 3.1.6 or later, then pin
 that digest. A tag can later be moved; a digest cannot. Never use an unpinned `latest`.
@@ -367,7 +371,9 @@ set-up steps have not been checked by hand.
   `www.legislation.govt.nz` (in remote mode the server also fetches your OAuth provider's
   discovery metadata and public signing keys).
 - Releases: since 19 December 2026, publishing waits for the owner's approval of each release
-  run; npm uses trusted publishing with provenance. See [PUBLISHING.md](PUBLISHING.md) and
+  run. npm uses trusted publishing with provenance, and the container image is signed, with build
+  provenance (see [Verify the container image](#verify-the-container-image)). The Claude Desktop
+  bundle is not signed; its SHA-256 is listed in `SHA256SUMS` on the release. See [PUBLISHING.md](PUBLISHING.md) and
   [docs/threat-model.md](docs/threat-model.md).
 - Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
