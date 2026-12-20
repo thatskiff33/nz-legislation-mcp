@@ -1,1 +1,32 @@
-* @thatskiff33
+# The `main` ruleset requires an approving review from the owner on a pull request that changes
+# any path below: the agents' rule files, the other files AI coding tools load automatically
+# (instruction files and agent configuration, wherever they are), the workflows and other
+# repository configuration, and the files that set what users' machines run (owner decisions of
+# 19 and 20 December 2026, issue #135). Every other pull request is reviewed and merged by agents
+# under AGENTS.md rule 6.
+#
+# A leading slash anchors a pattern at the repository root. A pattern with no other slash, such
+# as AGENTS.md or .claude/, matches that name in any directory, the root included (gitignore
+# rules, which CODEOWNERS follows). A trailing slash covers a directory and everything under it.
+# The last matching pattern wins, so a pattern added below these can take a path away from the
+# owner. test/codeowners.test.ts checks that it has not.
+
+# Agent instruction files and configuration, in any directory.
+AGENTS.md @thatskiff33
+AGENTS.override.md @thatskiff33
+CLAUDE.md @thatskiff33
+CLAUDE.local.md @thatskiff33
+.mcp.json @thatskiff33
+.agents/ @thatskiff33
+.claude/ @thatskiff33
+.codex/ @thatskiff33
+.cursor/ @thatskiff33
+
+# At the repository root only.
+/.cursorrules @thatskiff33
+/CONTRIBUTING.md @thatskiff33
+/PUBLISHING.md @thatskiff33
+/.github/ @thatskiff33
+/.claude-plugin/ @thatskiff33
+/plugins/ @thatskiff33
+/packaging/ @thatskiff33
