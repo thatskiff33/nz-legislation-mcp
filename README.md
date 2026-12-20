@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/banner.svg" width="880" alt="nz-legislation-mcp: search and read New Zealand legislation from your AI assistant. Unofficial, not legal advice, bring your own API key.">
+  <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/banner.svg" width="880" alt="nz-legislation-mcp: search and read New Zealand legislation from your AI assistant.">
 </h1>
 
 <p align="center">
@@ -8,14 +8,14 @@
   <a href="https://github.com/thatskiff33/nz-legislation-mcp/blob/main/LICENSE"><img src="https://img.shields.io/github/license/thatskiff33/nz-legislation-mcp" alt="Licence: Apache-2.0"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/thatskiff33/nz-legislation-mcp"><img src="https://api.securityscorecards.dev/projects/github.com/thatskiff33/nz-legislation-mcp/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://github.com/thatskiff33/nz-legislation-mcp/blob/main/package.json"><img src="https://img.shields.io/node/v/nz-legislation-mcp" alt="Node.js version required"></a>
-  <a href="#verify-the-container-image"><img src="https://img.shields.io/badge/container-signed%20with%20Sigstore-blue" alt="Container image signed with Sigstore"></a>
+  <a href="#image-verification"><img src="https://img.shields.io/badge/container-signed%20with%20Sigstore-blue" alt="Container image signed with Sigstore"></a>
 </p>
 
 Let Claude and other AI assistants search and read New Zealand Acts, Bills and regulations,
 straight from the New Zealand Legislation API, which gives access to the legislation published on
 legislation.govt.nz.
 
-## What it does
+## Overview
 
 Once it is set up, you ask your AI assistant about New Zealand legislation in everyday words. The
 assistant uses this tool to find legislation, read the text of a section, see an Act as it stood
@@ -29,15 +29,11 @@ on a past date, and compare two versions. For example, you could ask:
 
 Results include links to the dated version on legislation.govt.nz where the website has one, so
 you can check what the assistant tells you. It reads legislation only: it does not cover case law
-or commentary.
+or commentary. It is an independent project, not a service of the Parliamentary Counsel Office
+(PCO), and its results are not legal advice, so check the official version on
+[legislation.govt.nz](https://www.legislation.govt.nz) before you rely on anything.
 
-> **Unofficial.** This project is not produced, endorsed or supported by the Parliamentary Counsel
-> Office (PCO) or the New Zealand Government. The official source is
-> [legislation.govt.nz](https://www.legislation.govt.nz): check the official version before you
-> rely on anything. Results are not legal advice. You need your own Legislation API key from PCO
-> (step 1 below).
-
-## Get started in Claude Desktop
+## Getting started
 
 1. **Get an API key.** Email contact@pco.govt.nz to ask for a Legislation API key (PCO explains
    this on its [developer page](https://www.legislation.govt.nz/developer-api/)). To use the API
@@ -57,14 +53,14 @@ newer release, download the file from that release and open it in the same way.
 
 Using a different app? Pick your route:
 
-| You use                                                             | Where to start                                                        |
-| ------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Claude Desktop                                                      | The steps above                                                       |
-| Claude Code                                                         | [Quick start with npx](#quick-start-with-npx), or the plugin below it |
-| The ChatGPT desktop app, Codex CLI, Cursor, VS Code, Gemini CLI     | [docs/clients.md](docs/clients.md)                                    |
-| ChatGPT on the web, Claude on the web or mobile, Grok (the xAI API) | A self-hosted endpoint: [docs/self-hosting.md](docs/self-hosting.md)  |
+| You use                                                             | Where to start                                                       |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Claude Desktop                                                      | The steps above                                                      |
+| Claude Code                                                         | [Quick start](#quick-start), or the plugin below it                  |
+| The ChatGPT desktop app, Codex CLI, Cursor, VS Code, Gemini CLI     | [docs/clients.md](docs/clients.md)                                   |
+| ChatGPT on the web, Claude on the web or mobile, Grok (the xAI API) | A self-hosted endpoint: [docs/self-hosting.md](docs/self-hosting.md) |
 
-## How it handles your key and data
+## Security
 
 - **It only reads.** Every tool looks legislation up. None of them can change anything.
 - **Your key goes only to PCO.** It is sent only to PCO's Legislation API
@@ -77,24 +73,24 @@ Using a different app? Pick your route:
   allowance of API requests, it reuses results for up to 24 hours, and the text of a dated version for up to 7
   days. Nothing is written to disk, and the copy is gone when the server stops. You can ask for a
   fresh answer, change these times, or turn this off: see
-  [Caching and freshness](#caching-and-freshness).
+  [Caching](#caching).
 - **New releases need the owner's approval.** Since 19 December 2026, the release process
   publishes nothing until the project owner approves it on GitHub. Developers can check where the
-  npm package and the container image came from (see [Security and privacy](#security-and-privacy)).
+  npm package and the container image came from (see [Security details](#security-details)).
   The Claude Desktop bundle is not signed.
 
 Found a security problem? Please report it privately: see [SECURITY.md](SECURITY.md).
 
 ---
 
-## For developers and self-hosters
+## Developers
 
 Everything from here on is for people who use a command line, run their own server, or want the
 detail. The server works with Claude, ChatGPT and Codex, Cursor, Grok and other MCP (Model Context
 Protocol) clients. This README describes release 1.1.0. Response caching and provision IDs are new in
 that release (see [CHANGELOG.md](CHANGELOG.md)), and earlier releases do not have them.
 
-### Ways to install
+### Installation
 
 | Route                 | Where to get it                                                                                                     | Version                        |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
@@ -103,7 +99,7 @@ that release (see [CHANGELOG.md](CHANGELOG.md)), and earlier releases do not hav
 | Claude Code plugin    | The `thatskiff33/nz-legislation-mcp` marketplace                                                                    | Pinned to the release it names |
 | Container image       | `ghcr.io/thatskiff33/nz-legislation-mcp`                                                                            | Pin a digest (see below)       |
 
-### Quick start with npx
+### Quick start
 
 You need Node.js 22 or later and your own Legislation API key. Request one by email to
 contact@pco.govt.nz (see [legislation.govt.nz/developer-api](https://www.legislation.govt.nz/developer-api/)).
@@ -137,7 +133,7 @@ The key is personal: PCO's terms do not allow it to be shared.
 Steps for Claude Desktop (one-click bundle), Cursor, VS Code, Gemini CLI and others are in
 [docs/clients.md](docs/clients.md).
 
-#### Claude Code plugin
+#### Claude plugin
 
 The plugin asks for your key and keeps it in your system's secure credential store, so you
 can skip `setup`:
@@ -150,7 +146,7 @@ On Claude Code versions before 2.1.275, run
 `/plugin marketplace add thatskiff33/nz-legislation-mcp` and then
 `/plugin install nz-legislation-mcp@nz-legislation-mcp`.
 
-#### Pinning a version
+#### Version pinning
 
 The `npx` commands above name no version, so `npx` checks npm at each start and runs the latest
 release, unless a copy is installed globally, or in the current folder or a folder above it. To stay on one release,
@@ -166,7 +162,7 @@ trade-off: a pinned client does not receive fixes, security fixes included, unti
 number yourself. The Claude Code plugin and the Claude Desktop bundle are already pinned to one
 release each. More in [docs/clients.md](docs/clients.md#pinning-a-version).
 
-### Tools, resources and prompts
+### Tools
 
 | Tool                    | What it does                                                                                                  |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -233,7 +229,7 @@ Limits to know about:
 
 </details>
 
-### Caching and freshness
+### Caching
 
 The Legislation API is a live view: it changes through the day as the Parliamentary Counsel
 Office (PCO) publishes legislation. To answer faster and make fewer requests against your daily
@@ -308,7 +304,7 @@ All settings are environment variables, checked at start-up. The ones a local in
 The full list, including the HTTP and OAuth settings, is in
 [docs/self-hosting.md](docs/self-hosting.md#configuration).
 
-### Remote endpoint (HTTP mode with OAuth)
+### Remote endpoint
 
 Clients that cannot start a local program (ChatGPT on the web, Claude on the web, Grok) need a
 remote HTTPS endpoint. The server has a hardened HTTP mode that only admits you, through your own
@@ -317,7 +313,7 @@ on a non-loopback address. `nz-legislation-mcp http` with no OAuth settings list
 only, for a single user on their own computer. See [docs/self-hosting.md](docs/self-hosting.md)
 for Docker Compose with Caddy, provider recipes (Auth0, Keycloak) and troubleshooting.
 
-### Verify the container image
+### Image verification
 
 Release images are published, from 1.0.1 (1.0.2 has none: see [PUBLISHING.md](PUBLISHING.md)), to `ghcr.io/thatskiff33/nz-legislation-mcp` for
 `linux/amd64` and `linux/arm64`, signed with Sigstore cosign (keyless), with an SBOM and build
@@ -363,7 +359,7 @@ xAI API) and the Claude Code plugin. The other clients in [docs/clients.md](docs
 Claude on the web or mobile, and clients on macOS or Linux were not part of these checks. Their
 set-up steps have not been checked by hand.
 
-### Security and privacy
+### Security details
 
 - Your key is only ever sent, as a request header, to `api.legislation.govt.nz`. It is never
   logged, put in a URL or returned to the AI client.
@@ -372,7 +368,7 @@ set-up steps have not been checked by hand.
   discovery metadata and public signing keys).
 - Releases: since 19 December 2026, publishing waits for the owner's approval of each release
   run. npm uses trusted publishing with provenance, and the container image is signed, with build
-  provenance (see [Verify the container image](#verify-the-container-image)). The Claude Desktop
+  provenance (see [Image verification](#image-verification)). The Claude Desktop
   bundle is not signed; its SHA-256 is listed in `SHA256SUMS` on the release. See [PUBLISHING.md](PUBLISHING.md) and
   [docs/threat-model.md](docs/threat-model.md).
 - Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
@@ -384,11 +380,13 @@ Maintainers: release steps are in [PUBLISHING.md](PUBLISHING.md).
 
 ---
 
-## Licence and acknowledgements
+## Licence
 
 Licensed under Apache-2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE). Contributions are welcome
 ([CONTRIBUTING.md](CONTRIBUTING.md)), and security reports go through [SECURITY.md](SECURITY.md).
 
 The legislation data comes from the New Zealand Legislation API and `www.legislation.govt.nz`,
 operated by the Parliamentary Counsel Office. This is an unofficial client: it is not produced,
-endorsed or supported by PCO or the New Zealand Government.
+endorsed or supported by PCO or the New Zealand Government. The official source is
+[legislation.govt.nz](https://www.legislation.govt.nz), and nothing this tool returns is legal
+advice.
