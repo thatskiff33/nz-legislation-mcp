@@ -121,6 +121,38 @@ confirmed on the next release.
   would produce (#37). Install the 1.0.1 bundle in Claude Desktop by hand (#11) to confirm it
   end to end; no result is recorded yet.
 
+## Outbound traffic in a release
+
+Every job in `release.yml` and `container.yml` starts with harden-runner in block mode (#153): it
+refuses outbound traffic to any host not on that job's own list (`allowed-endpoints` in the
+workflow; the reviewed lists are in `test/harden-runner.test.ts`). The lists were built from the
+hosts the 1.1.0 release run (20 December 2026), earlier release runs and pull request runs of the
+container scan recorded in audit mode. Two parts are inferred from #168's source and review
+instead, not proved by a log, and 1.1.1 is their first run: the `sign` job's list (GitHub's
+release downloads for cosign; Sigstore's TUF, Fulcio, Rekor and timestamp hosts; GitHub's
+attestation API), and `uploads.github.com` in `publish-release`, which attaches the signature
+files. A refused host is logged as `domain not allowed: <host>` in harden-runner's post step. The
+job fails only if the step that needed the host fails. harden-runner always allows GitHub's own
+hosts, and it fails open (the job runs with no restriction) if StepSecurity reports it
+unavailable, its agent fails its checksum, or a listed host cannot be resolved when it starts (see
+`docs/threat-model.md`, residual risks).
+
+The first release after #153 merged is the first under block mode. The release jobs only run in a
+release, so their lists could not be tested on a pull request (only container.yml's `scan` job,
+which runs the same build and scan steps, was). Before approving that release run:
+
+1. Check that the `container-scan` jobs, which run before the approval, passed, and that their
+   harden-runner post steps show no `domain not allowed` line, and that the agent did not revert:
+   the post step must not contain `Error resolving allowed domain`, and must contain
+   `Allowed domains:`. Also check `pack`, `bundle-build` and `release-please`.
+2. If any shows a refused host the job needed, do not approve. Reject the run, delete the draft
+   release, fix the list on `main`, and release again (the first case under "If a release fails
+   part-way").
+3. After approving, check the post step of each publishing job (`npm`, `bundle`, both `build`
+   jobs, `merge`, `sign`, `publish-release`) for `domain not allowed` lines, even if the job passed, and
+   that the agent did not revert: the post step must not contain `Error resolving allowed domain`,
+   and must contain `Allowed domains:`. Record the result on #153.
+
 ## If a release fails part-way
 
 The GitHub release stays a draft until npm, the bundle, the signatures and the container are all out, so no
@@ -214,6 +246,37 @@ release, so that every later job is skipped, but this has not been tested.
     already be out (the second case above). A re-run repeats the scan. If the finding is real,
     that version has no image, as happened to 1.0.2 on 10 November 2026 UTC (11 November NZ
     time; #99): fix it on `main` and release again.
+- **A job failed because a host was refused (block mode, see "Outbound traffic in a release"):**
+  the job's harden-runner post step shows `domain not allowed: <host>`. Read which step failed
+  and whether that host is one it should use. If it is not, treat the run as a possible
+  compromise: do not re-run it, and look into it before releasing again.
+  - A re-run uses the run's commit (GitHub's documentation, read 20 December 2026), so we expect
+    it to run the workflows as they were at that commit, with the same lists (not yet tested). A
+    list fixed on `main` does not reach a re-run. Re-run only if the refusal looks transient (for
+    example a Docker Hub download sent to a blob host that is not listed; a later attempt may be
+    sent to a listed one).
+  - Otherwise fix the list on `main` (it changes `.github/`, so it needs the owner's approving
+    review), then follow the case above that matches what was published. If nothing was
+    published, delete the draft release and release again. If npm published, finish the bundle
+    and the GitHub release by hand as in the second case. If the container did not publish, that
+    version has no image (as in the last case), or has untagged and unsigned digests: delete
+    those from the package's page and release again with the fix.
+  - If `merge` failed after "Create the multi-architecture image" (for example at "Sign the
+    image"), the version tag and `latest` already point to an image with no signature. Re-run the
+    failed jobs if the refusal looks transient: the merge signs the image it tags. Otherwise,
+    the owner points `latest` back to the previous release's signed digest, deletes the new
+    version from the package's page, and releases again with the fix. Until then the scheduled
+    signature check fails. The command, to confirm before use:
+
+    ```sh
+    prev=sha256:REPLACE_WITH_PREVIOUS_RELEASE_INDEX_DIGEST  # set first
+    [[ "$prev" =~ ^sha256:[0-9a-f]{64}$ ]] && docker buildx imagetools create \
+      -t ghcr.io/thatskiff33/nz-legislation-mcp:latest "ghcr.io/thatskiff33/nz-legislation-mcp@${prev}"
+    ```
+
+  - release-please has already made the tag and the draft release. Keep the tag. The draft is
+    not yet immutable, so it can still be deleted or have files attached; once published,
+    its assets and tag cannot change.
 
 ## One-time setup (before the first release)
 
