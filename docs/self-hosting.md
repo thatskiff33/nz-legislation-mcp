@@ -4,7 +4,7 @@ Most people should run this server locally (stdio). Claude Desktop, Claude Code,
 
 A remote endpoint is only needed for clients that cannot start a local program: ChatGPT on the web, Claude on the web or mobile, and the xAI (Grok) API. This guide covers that.
 
-> Not an official Parliamentary Counsel Office (PCO) product. Results are not legal advice; check the official version on legislation.govt.nz.
+> Not an official Parliamentary Counsel Office (PCO) product. The official version is on legislation.govt.nz.
 
 ## How it works and why it is locked down
 

@@ -7,6 +7,10 @@ import { json, status, type Step } from "./api/fake-fetch.js";
 import { bigAct, loadXml } from "./text/xml.js";
 import { cachedDeps, deps as makeDeps, testClock } from "./tools/harness.js";
 
+// The note on every text result, pinned word for word so it cannot change or be dropped unseen (#157).
+const TEXT_SOURCE_NOTE_TEXT =
+  "Text extracted from the official XML on legislation.govt.nz. Formatting is simplified (tables as rows, graphics omitted); check the official version on legislation.govt.nz for the exact layout and any graphics.";
+
 const WORK = "act_public_1976_33";
 const V2014 = `${WORK}_en_2014-01-01`;
 const WAITANGI = loadXml("waitangi-day-act-1976.xml");
@@ -94,7 +98,7 @@ describe("resource templates", () => {
     expect(text).toContain(
       "# Waitangi Day Act 1976, section 6A: Relationship with Holidays Act 2003",
     );
-    expect(text.trimEnd().endsWith("check the official version before relying on it.")).toBe(true);
+    expect(text.trimEnd().split("\n").at(-1)).toBe(TEXT_SOURCE_NOTE_TEXT);
     // "CA%201" is decoded to "CA 1": valid, but not in this Act, so it is "not found" (not an
     // invalid label), which proves it was decoded.
     const err = await c
@@ -336,7 +340,8 @@ describe("prompts", () => {
     expect(text).toContain('deals with this topic: "tax".');
     expect(text).toContain("as at today");
     expect(text).toContain("search content if a title search finds nothing");
-    expect(text).toContain("not legal advice");
+    expect(text).toContain("Point me to the official version on legislation.govt.nz.");
+    expect(text).not.toMatch(/legal advice|\brely|\brelying/iu);
 
     const full = promptText(
       await c.getPrompt({
