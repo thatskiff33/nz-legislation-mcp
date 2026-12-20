@@ -1129,7 +1129,7 @@
       {
         "name": "get_definition",
         "title": "Definitions of a term",
-        "description": "Get every definition of a term in one version, from the official XML, without reading a whole definitions section. Choose the version with work_id (+ as_at, default today in New Zealand) or version_id. It matches the headwords of definition paragraphs exactly, ignoring case and spacing only (no fuzzy matching), and returns every match: it never picks one, because which definition applies depends on context. Each match gives the provision it is in (label, heading, provision_id and a dated provision_permalink to cite), the lead-in words (e.g. In this Act, unless the context requires otherwise), any qualifier after the headword (e.g. in subpart EE), whether it is repealed, and its text. A definition that points elsewhere (\"is defined in\", \"has the meaning given in\") is returned as written, with the target's ID where the XML links it, and is not followed. Not detected: local overrides, definitions inside operative provisions, and definitions in other Acts. If nothing matches, it says so and suggests headwords that begin the same way.",
+        "description": "Get every definition of a term in one version, from the official XML, without reading a whole definitions section. Choose the version with work_id (+ as_at, default today in New Zealand) or version_id. It matches the headwords of definition paragraphs exactly, ignoring case and spacing only (no fuzzy matching), and returns every match: it never picks one, because which definition applies depends on context. Each match gives the provision it is in (label, heading, provision_id and a dated provision_permalink to cite), the lead-in words (e.g. In this Act, unless the context requires otherwise), any qualifier after the headword (e.g. in subpart EE), whether it is repealed, and its text. A definition that points elsewhere (\"is defined in\", \"has the meaning given in\") is returned as written, with the IDs of the provisions these words link to, and is not followed. Not detected: local overrides, definitions inside operative provisions, and definitions in other Acts. If nothing matches, it says so and suggests headwords that begin the same way. It also names paragraphs whose opening words list the term with others.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1156,7 +1156,7 @@
               "minLength": 1,
               "maxLength": 200,
               "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]*$",
-              "description": "The defined term, as printed, e.g. \"close company\". Matched against the headwords of definition paragraphs, ignoring case and spacing only: hyphens, apostrophes (straight or curly) and macrons must be as printed. No fuzzy matching."
+              "description": "The defined term, as printed, e.g. \"close company\". Matched against the headwords of definition paragraphs, ignoring case and spacing only: hyphens and macrons must be as printed, and an apostrophe must be the same character as printed (some Acts' XML has ’, others '). No fuzzy matching."
             }
           },
           "required": [
@@ -1210,10 +1210,10 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "The paragraph's headwords as printed: usually one; more where the paragraph defines several terms joined by and, or or a comma."
+                    "description": "The terms the paragraph defines, as printed: usually one."
                   },
                   "definition_id": {
-                    "description": "The definition paragraph's own DLM or LMS ID (null if it has none).",
+                    "description": "The paragraph's own ID (null if none).",
                     "type": [
                       "string",
                       "null"
@@ -1221,7 +1221,7 @@
                   },
                   "repealed": {
                     "type": "boolean",
-                    "description": "True if the definition, or the provision part it sits in, is marked repealed."
+                    "description": "True if it, or the part it sits in, is marked repealed."
                   },
                   "provision": {
                     "anyOf": [
@@ -1236,7 +1236,7 @@
                           },
                           "description": {
                             "type": "string",
-                            "description": "The provision in words, e.g. \"section YA 1\" or \"clause 2 of schedule 1\"."
+                            "description": "e.g. \"section YA 1\"."
                           },
                           "provision_id": {
                             "type": [
@@ -1245,7 +1245,7 @@
                             ]
                           },
                           "provision_permalink": {
-                            "description": "Dated link to the provision in exactly this version (cite this).",
+                            "description": "Dated link to cite.",
                             "type": [
                               "string",
                               "null"
@@ -1265,17 +1265,17 @@
                         "type": "null"
                       }
                     ],
-                    "description": "The provision the definition is in. Pass its provision_id to get_provision_text to read it whole."
+                    "description": "The provision it is in."
                   },
                   "lead_in": {
-                    "description": "The words that lead in to the definitions, as written, e.g. \"In this Act, unless the context requires otherwise,—\" or \"In this subpart,—\".",
+                    "description": "The words leading in to the definitions, e.g. \"In this subpart,—\".",
                     "type": [
                       "string",
                       "null"
                     ]
                   },
                   "qualifier": {
-                    "description": "Words between the headword and \"means\" (or a similar word), as written, e.g. \"in subpart EE\" or \"for a person\". Null if there are none.",
+                    "description": "Words between the headword and \"means\" (or similar), e.g. \"in subpart EE\".",
                     "type": [
                       "string",
                       "null"
@@ -1288,19 +1288,19 @@
                         "properties": {
                           "words": {
                             "type": "string",
-                            "description": "The words from \"is defined in\" (or similar) on, as written."
+                            "description": "The words from \"is defined in\" (or similar) on."
                           },
-                          "targets": {
+                          "references": {
                             "type": "array",
                             "items": {
                               "type": "object",
                               "properties": {
                                 "text": {
                                   "type": "string",
-                                  "description": "The linked words, as written, e.g. section CE 7."
+                                  "description": "The linked words, e.g. section CE 7."
                                 },
                                 "provision_id": {
-                                  "description": "The ID the XML links them to (null if it gives none in the DLM or LMS format).",
+                                  "description": "Null if the XML gives no DLM or LMS ID.",
                                   "type": [
                                     "string",
                                     "null"
@@ -1312,12 +1312,13 @@
                                 "provision_id"
                               ],
                               "additionalProperties": false
-                            }
+                            },
+                            "description": "Every cross-reference in these words, in order, with the ID the XML links it to. The first is usually where the term is defined; later ones may give the scope ('for the purposes of …')."
                           }
                         },
                         "required": [
                           "words",
-                          "targets"
+                          "references"
                         ],
                         "additionalProperties": false
                       },
@@ -1325,11 +1326,11 @@
                         "type": "null"
                       }
                     ],
-                    "description": "Set when the definition points elsewhere (\"is defined in\", \"has the meaning given in\", \"has the same meaning as\") instead of defining the term itself. The pointer is not followed."
+                    "description": "Set when the definition points elsewhere (\"is defined in\"). Not followed."
                   },
                   "text": {
                     "type": "string",
-                    "description": "The whole definition paragraph, rendered as in get_provision_text."
+                    "description": "The whole paragraph, rendered as in get_provision_text."
                   }
                 },
                 "required": [
@@ -1355,7 +1356,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "Only when nothing matches: headwords that begin the same way. Suggestions, not matches."
+              "description": "Not matches: headwords of paragraphs whose opening words list this term with others, and, when nothing matches, headwords that begin the same way."
             },
             "notes": {
               "type": "array",

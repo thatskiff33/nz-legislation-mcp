@@ -9,6 +9,8 @@ import { chunked, loadXml } from "./xml.js";
 const YA1 = loadXml("income-tax-act-2007-ya-1-extract.xml");
 const YC20 = loadXml("income-tax-act-2007-bc-4-yc-20.xml");
 const GST = loadXml("goods-and-services-tax-act-1985-definitions-extract.xml");
+const REVIEW = loadXml("income-tax-act-2007-definitions-review-extract.xml");
+const TAA_120C = loadXml("tax-administration-act-1994-section-120c-extract.xml");
 
 const IN_THIS_ACT = "In this Act, unless the context requires otherwise,—";
 
@@ -142,7 +144,7 @@ describe("definitions of the Income Tax Act 2007 (YA 1 and DD 11 extract)", () =
     const defs = await definitions(YA1);
     expect(byHeadword(defs, "approved research provider")[0]?.pointer).toEqual({
       words: "is defined in section 3(1) of the Tax Administration Act 1994",
-      targets: [{ text: "section 3(1)", href: "DLM348353" }],
+      references: [{ text: "section 3(1)", href: "DLM348353" }],
     });
     // A headword that is itself a list is read as one headword, as the XML marks it.
     expect(byHeadword(defs, "associated, associated person, person associated")).toHaveLength(1);
@@ -156,11 +158,81 @@ describe("definitions of the Income Tax Act 2007 (YA 1 and DD 11 extract)", () =
     expect(inner).toMatchObject({
       leadIn: IN_THIS_ACT,
       text: "employee share scheme beneficiary is defined in section CE 7C (Meaning of employee share scheme beneficiary)",
-      pointer: { targets: [{ text: "section CE 7C", href: "LMS92766" }] },
+      pointer: { references: [{ text: "section CE 7C", href: "LMS92766" }] },
     });
     expect(outer?.text).toBe(
       "employee share scheme is defined in section CE 7 (Meaning of employee share scheme)\n  employee share scheme beneficiary is defined in section CE 7C (Meaning of employee share scheme beneficiary)",
     );
+  });
+});
+
+describe("opening words found in the review of #181 (real paragraphs)", () => {
+  const byId = async (xml: string, id: string) => (await definitions(xml)).find((d) => d.id === id);
+
+  it("reads a later headword joined by and, with a defining word of its own", async () => {
+    // "fringe benefit tax means ... and FBT has the same meaning" (YA 1).
+    expect(await byId(REVIEW, "DLM1521483")).toMatchObject({
+      headwords: ["fringe benefit tax", "FBT"],
+      qualifier: null,
+      pointer: null,
+    });
+    // "interest paid to a taxpayer means ...; and interest paid and paid have corresponding
+    // meanings" (Tax Administration Act s 120C(1)).
+    expect(await byId(TAA_120C, "DLM355113")).toMatchObject({
+      headwords: ["interest paid to a taxpayer", "interest paid", "paid"],
+      qualifier: null,
+      leadIn: "In this Part, unless the context otherwise requires,—",
+    });
+  });
+
+  it('does not read terms after "the definitions of" as headwords', async () => {
+    // "type, in subparts EC ... and FB ..., and in the definitions of class and herd livestock,
+    // means ..."
+    expect(await byId(REVIEW, "DLM1522901")).toMatchObject({
+      headwords: ["type"],
+      qualifier:
+        "in subparts EC (Valuation of livestock) and FB (Transfers of relationship property), and in the definitions of class and herd livestock",
+    });
+  });
+
+  it("does not cut a qualifier at an is or are that belongs to it", async () => {
+    // After "where" with no comma since.
+    expect((await byId(REVIEW, "DLM1516144"))?.qualifier).toBe(
+      "in the definition of core acquisition price, in relation to a person and to an agreement for the sale and purchase of property or a specified option, where all or part of the consideration provided to the holder is property",
+    );
+    // Straight after "they".
+    expect((await byId(REVIEW, "DLM1521497"))?.qualifier).toBe(
+      "for a person and a KiwiSaver scheme or a complying superannuation fund of which they are a member",
+    );
+  });
+
+  it("keeps a definition with no defining word whole in its qualifier (an edge case)", async () => {
+    // "deductible output tax, in sections DB 2 ... and EE 54 ... the sum of the following
+    // amounts": the Act has no "means", so the qualifier runs to the colon.
+    expect((await byId(REVIEW, "DLM3654009"))?.qualifier).toBe(
+      "in sections DB 2 (Goods and services tax) and EE 54 (Cost: GST) the sum of the following amounts, as applicable",
+    );
+  });
+
+  it("gives every cross-reference in a pointer, in order", async () => {
+    expect((await byId(REVIEW, "DLM1521491"))?.pointer).toEqual({
+      words:
+        "is defined in section MA 7 (Meaning of full-time earner for family scheme) for the purposes of subparts MA to MG and MZ (which relate to tax credits for families)",
+      references: [
+        { text: "section MA 7", href: "DLM1518419" },
+        { text: "subparts MA to MG", href: "DLM1518406" },
+        { text: "MZ", href: "DLM1518621" },
+      ],
+    });
+  });
+
+  it("reads only the marked word as the headword of a listed set of terms", async () => {
+    // Only "estate" is a <def-term>; the other terms are in the qualifier.
+    expect(await byId(REVIEW, "DLM1521239")).toMatchObject({
+      headwords: ["estate"],
+      qualifier:
+        "in relation to land, interest in relation to land, estate or interest in land, estate in land, interest in land, and similar terms",
+    });
   });
 });
 
@@ -196,7 +268,7 @@ describe("another Act: Goods and Services Tax Act 1985", () => {
       leadIn: "For the purposes of this section,—",
       pointer: {
         words: "have the same meanings as in section YA 1 of the Income Tax Act 2007.",
-        targets: [{ text: "section YA 1", href: "DLM1520575" }],
+        references: [{ text: "section YA 1", href: "DLM1520575" }],
       },
     });
   });
@@ -215,7 +287,10 @@ describe("edge cases", () => {
         id: null,
         headwords: ["loose"],
         qualifier: null,
-        pointer: { words: "is defined in section 9", targets: [{ text: "section 9", href: null }] },
+        pointer: {
+          words: "is defined in section 9",
+          references: [{ text: "section 9", href: null }],
+        },
         leadIn: null,
         text: "loose is defined in section 9",
         repealed: false,

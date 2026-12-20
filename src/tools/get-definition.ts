@@ -45,10 +45,15 @@ const MIN_SHARED_PREFIX = 3;
 /** A version's definitions, as kept in the text cache. */
 interface DefinitionIndex {
   readonly title: string;
-  /** Each definition, with its headwords in matching form. */
+  /**
+   * Each definition, with its headwords in matching form, and the items of any list in its
+   * opening words (a headword or qualifier such as "estate in relation to land, interest in land,
+   * and similar terms"), which may define further terms with the headword.
+   */
   readonly entries: readonly {
     readonly definition: DefinitionEntry;
     readonly keys: readonly string[];
+    readonly listed: readonly string[];
   }[];
   /** Approximate size in characters, for the text cache's budget. */
   readonly weight: number;
@@ -80,9 +85,19 @@ const builds = new WeakMap<ToolDeps["xml"], Map<string, SharedBuild>>();
 /** The text cache key of a version's definitions (rendered provisions start with a version_id). */
 const indexKey = (versionId: string): string => JSON.stringify(["definitions", versionId]);
 
+/** The items of a list in opening words ("a, b, and c"), in matching form; none if no list. */
+function listItems(words: string): string[] {
+  const items = words.split(/,\s*(?:(?:and|or)\s+)?/u).map(normaliseTerm);
+  return items.length > 1 ? items.filter((item) => item !== "") : [];
+}
+
 /** An index of what one read of the XML found. */
 function indexOf(title: string, definitions: readonly DefinitionEntry[]): DefinitionIndex {
-  const entries = definitions.map((d) => ({ definition: d, keys: d.headwords.map(normaliseTerm) }));
+  const entries = definitions.map((d) => ({
+    definition: d,
+    keys: d.headwords.map(normaliseTerm),
+    listed: [...d.headwords, d.qualifier ?? ""].flatMap(listItems),
+  }));
   // Text, headwords, qualifier and pointer words, plus a little per entry.
   const weight = definitions.reduce(
     (sum, d) =>
@@ -112,15 +127,26 @@ function build(
   const perSource = builds.get(deps.xml) ?? new Map<string, SharedBuild>();
   builds.set(deps.xml, perSource);
   const existing = perSource.get(versionId);
-  if (existing !== undefined && !(refresh && existing.started < tracker.started)) return existing;
+  // A build that every caller has left is stopping, so it is never joined. A refresh never joins a
+  // build that started before its call.
+  if (
+    existing !== undefined &&
+    !existing.controller.signal.aborted &&
+    !(refresh && existing.started < tracker.started)
+  ) {
+    return existing;
+  }
 
   const key = indexKey(versionId);
   const controller = new AbortController();
+  const started = nextMark();
   const run = async (): Promise<Built> => {
     try {
       const doc = await readDefinitions(deps.xml(versionId, controller.signal));
       const index = indexOf(doc.title, doc.definitions);
-      if (!doc.incomplete) {
+      // A copy stored after this build started (by a refresh that finished first) is newer, so it
+      // is kept.
+      if (!doc.incomplete && deps.textCache?.read(key, started) === undefined) {
         const { textMs } = deps.cacheLifetimes ?? cacheLifetimes();
         deps.textCache?.set(key, index, textMs);
       } else if (refresh) {
@@ -138,7 +164,7 @@ function build(
     promise: run().finally(() => {
       if (perSource.get(versionId) === shared) perSource.delete(versionId);
     }),
-    started: nextMark(),
+    started,
     controller,
     waiting: 0,
   };
@@ -200,7 +226,8 @@ function sharedPrefix(a: string, b: string): number {
 
 /**
  * Headwords that share the longest beginning with the term (at least MIN_SHARED_PREFIX
- * characters), in alphabetical order. They are suggestions, not matches.
+ * characters), in alphabetical order. They are suggestions, not matches; the caller keeps at most
+ * MAX_SUGGESTIONS.
  */
 function suggestionsFor(index: DefinitionIndex, wanted: string): string[] {
   const byKey = new Map<string, string>();
@@ -218,70 +245,50 @@ function suggestionsFor(index: DefinitionIndex, wanted: string): string[] {
   return scored
     .filter((s) => s.score === best)
     .map((s) => cleanText(s.headword))
-    .sort()
-    .slice(0, MAX_SUGGESTIONS);
+    .sort();
 }
 
-const TargetSchema = z.object({
-  text: z.string().describe("The linked words, as written, e.g. section CE 7."),
-  provision_id: z
-    .string()
-    .nullable()
-    .describe("The ID the XML links them to (null if it gives none in the DLM or LMS format)."),
+const ReferenceSchema = z.object({
+  text: z.string().describe("The linked words, e.g. section CE 7."),
+  provision_id: z.string().nullable().describe("Null if the XML gives no DLM or LMS ID."),
 });
 
 const MatchSchema = z.object({
   headwords: z
     .array(z.string())
-    .describe(
-      "The paragraph's headwords as printed: usually one; more where the paragraph defines several terms joined by and, or or a comma.",
-    ),
-  definition_id: z
-    .string()
-    .nullable()
-    .describe("The definition paragraph's own DLM or LMS ID (null if it has none)."),
-  repealed: z
-    .boolean()
-    .describe("True if the definition, or the provision part it sits in, is marked repealed."),
+    .describe("The terms the paragraph defines, as printed: usually one."),
+  definition_id: z.string().nullable().describe("The paragraph's own ID (null if none)."),
+  repealed: z.boolean().describe("True if it, or the part it sits in, is marked repealed."),
   provision: z
     .object({
       label: z.string(),
       heading: z.string(),
-      description: z
-        .string()
-        .describe('The provision in words, e.g. "section YA 1" or "clause 2 of schedule 1".'),
+      description: z.string().describe('e.g. "section YA 1".'),
       provision_id: z.string().nullable(),
-      provision_permalink: z
-        .string()
-        .nullable()
-        .describe("Dated link to the provision in exactly this version (cite this)."),
+      provision_permalink: z.string().nullable().describe("Dated link to cite."),
     })
     .nullable()
-    .describe(
-      "The provision the definition is in. Pass its provision_id to get_provision_text to read it whole.",
-    ),
+    .describe("The provision it is in."),
   lead_in: z
     .string()
     .nullable()
-    .describe(
-      'The words that lead in to the definitions, as written, e.g. "In this Act, unless the context requires otherwise,—" or "In this subpart,—".',
-    ),
+    .describe('The words leading in to the definitions, e.g. "In this subpart,—".'),
   qualifier: z
     .string()
     .nullable()
-    .describe(
-      'Words between the headword and "means" (or a similar word), as written, e.g. "in subpart EE" or "for a person". Null if there are none.',
-    ),
+    .describe('Words between the headword and "means" (or similar), e.g. "in subpart EE".'),
   pointer: z
     .object({
-      words: z.string().describe('The words from "is defined in" (or similar) on, as written.'),
-      targets: z.array(TargetSchema),
+      words: z.string().describe('The words from "is defined in" (or similar) on.'),
+      references: z
+        .array(ReferenceSchema)
+        .describe(
+          "Every cross-reference in these words, in order, with the ID the XML links it to. The first is usually where the term is defined; later ones may give the scope ('for the purposes of …').",
+        ),
     })
     .nullable()
-    .describe(
-      'Set when the definition points elsewhere ("is defined in", "has the meaning given in", "has the same meaning as") instead of defining the term itself. The pointer is not followed.',
-    ),
-  text: z.string().describe("The whole definition paragraph, rendered as in get_provision_text."),
+    .describe('Set when the definition points elsewhere ("is defined in"). Not followed.'),
+  text: z.string().describe("The whole paragraph, rendered as in get_provision_text."),
 });
 
 const InputSchema = z
@@ -308,7 +315,7 @@ const OutputSchema = z.object({
   suggestions: z
     .array(z.string())
     .describe(
-      "Only when nothing matches: headwords that begin the same way. Suggestions, not matches.",
+      "Not matches: headwords of paragraphs whose opening words list this term with others, and, when nothing matches, headwords that begin the same way.",
     ),
   notes: z.array(z.string()),
 });
@@ -319,7 +326,7 @@ const LIMITS_NOTE =
 const CONTEXT_NOTE =
   "Which definition applies depends on context: check each match's lead_in and qualifier against the provision being applied. This tool does not choose between them.";
 const POINTER_NOTE =
-  "A pointer (is defined in, has the meaning given in) is given as written and is not followed. To read the target, pass its provision_id to get_provision_text.";
+  "A pointer (is defined in, has the meaning given in) is given as written, with the IDs of the provisions these words link to, and is not followed. To read one, pass its provision_id to get_provision_text.";
 
 /** Describes a match, with links into the version it was read from. */
 function matchOf(
@@ -339,7 +346,7 @@ function matchOf(
         ? null
         : {
             words: cleanText(d.pointer.words),
-            targets: d.pointer.targets.map((t) => ({
+            references: d.pointer.references.map((t) => ({
               text: cleanText(t.text),
               provision_id: t.href === null ? null : provisionIdOf(t.href),
             })),
@@ -378,9 +385,9 @@ export const getDefinition = defineTool({
     "Choose the version with work_id (+ as_at, default today in New Zealand) or version_id.",
     "It matches the headwords of definition paragraphs exactly, ignoring case and spacing only (no fuzzy matching), and returns every match: it never picks one, because which definition applies depends on context.",
     "Each match gives the provision it is in (label, heading, provision_id and a dated provision_permalink to cite), the lead-in words (e.g. In this Act, unless the context requires otherwise), any qualifier after the headword (e.g. in subpart EE), whether it is repealed, and its text.",
-    'A definition that points elsewhere ("is defined in", "has the meaning given in") is returned as written, with the target\'s ID where the XML links it, and is not followed.',
+    'A definition that points elsewhere ("is defined in", "has the meaning given in") is returned as written, with the IDs of the provisions these words link to, and is not followed.',
     "Not detected: local overrides, definitions inside operative provisions, and definitions in other Acts.",
-    "If nothing matches, it says so and suggests headwords that begin the same way.",
+    "If nothing matches, it says so and suggests headwords that begin the same way. It also names paragraphs whose opening words list the term with others.",
   ].join(" "),
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
@@ -417,7 +424,14 @@ export const getDefinition = defineTool({
       matches.push(matchOf(d, versionId, text));
     }
     const left = found.slice(matches.length);
-    const suggestions = found.length === 0 ? suggestionsFor(index, wanted) : [];
+    // Paragraphs that list the term in their opening words, without it as a headword.
+    const listedIn = index.entries
+      .filter((e) => !e.keys.includes(wanted) && e.listed.includes(wanted))
+      .map((e) => e.definition);
+    const prefixed = found.length === 0 ? suggestionsFor(index, wanted) : [];
+    const suggestions = [
+      ...new Set([...listedIn.flatMap((d) => d.headwords.map(cleanText)), ...prefixed]),
+    ].slice(0, MAX_SUGGESTIONS);
     const term = cleanText(args.term);
 
     return {
@@ -434,9 +448,19 @@ export const getDefinition = defineTool({
         ...selected.notes,
         ...(found.length === 0
           ? [
-              `No definition paragraph in ${versionId} has the headword "${term}".${suggestions.length === 0 ? "" : ` Headwords that begin the same way (suggestions, not matches): ${suggestions.join("; ")}.`}`,
+              `No definition paragraph in ${versionId} has the headword "${term}". A term defined in another term's paragraph, after that paragraph's headword, may not be detected.${prefixed.length === 0 ? "" : ` Headwords that begin the same way (suggestions, not matches): ${prefixed.join("; ")}.`}`,
             ]
           : []),
+        ...(listedIn.length === 0
+          ? []
+          : [
+              `"${term}" is listed with other terms in the opening words of: ${listedIn
+                .slice(0, 10)
+                .map((d) => `${d.headwords.map(cleanText).join(", ")} (${placeOf(d)})`)
+                .join(
+                  "; ",
+                )}${listedIn.length > 10 ? "; and more" : ""}. Such a paragraph may define it too: read it to check.`,
+            ]),
         ...(left.length === 0
           ? []
           : [

@@ -1,5 +1,6 @@
 // get_definition (issue #181): matching, output, limits, caching and shared builds. The XML
 // fixtures are real extracts; their sources are in their opening comments.
+import { getEventListeners } from "node:events";
 import { describe, expect, it } from "vitest";
 import { apiErrors, xmlErrors } from "../../src/api/errors.js";
 import type { MemoryCache } from "../../src/api/cache.js";
@@ -18,6 +19,7 @@ const GST = "act_public_1985_141_en_2026-06-30";
 const YA1_XML = loadXml("income-tax-act-2007-ya-1-extract.xml");
 const YC20_XML = loadXml("income-tax-act-2007-bc-4-yc-20.xml");
 const GST_XML = loadXml("goods-and-services-tax-act-1985-definitions-extract.xml");
+const REVIEW_XML = loadXml("income-tax-act-2007-definitions-review-extract.xml");
 const T0 = Date.UTC(2026, 11, 20);
 
 const record = (versionId: string, title = "Income Tax Act 2007") =>
@@ -37,7 +39,9 @@ const LIMITS_NOTE =
 const CONTEXT_NOTE =
   "Which definition applies depends on context: check each match's lead_in and qualifier against the provision being applied. This tool does not choose between them.";
 const POINTER_NOTE =
-  "A pointer (is defined in, has the meaning given in) is given as written and is not followed. To read the target, pass its provision_id to get_provision_text.";
+  "A pointer (is defined in, has the meaning given in) is given as written, with the IDs of the provisions these words link to, and is not followed. To read one, pass its provision_id to get_provision_text.";
+const MAY_MISS =
+  "A term defined in another term's paragraph, after that paragraph's headword, may not be detected.";
 
 describe("get_definition", () => {
   it("returns a definition with its provision, lead-in and text", async () => {
@@ -149,7 +153,7 @@ describe("get_definition", () => {
     );
     expect(out.matches[0]?.pointer).toEqual({
       words: "is defined in section CE 7C (Meaning of employee share scheme beneficiary)",
-      targets: [{ text: "section CE 7C", provision_id: "LMS92766" }],
+      references: [{ text: "section CE 7C", provision_id: "LMS92766" }],
     });
     expect(out.notes).toContain(POINTER_NOTE);
   });
@@ -159,11 +163,65 @@ describe("get_definition", () => {
     const near = await getDefinition.run({ version_id: ITA, term: "close companies" }, d, signal);
     expect(near).toMatchObject({ total_matches: 0, matches: [], suggestions: ["close company"] });
     expect(near.notes).toContain(
-      `No definition paragraph in ${ITA} has the headword "close companies". Headwords that begin the same way (suggestions, not matches): close company.`,
+      `No definition paragraph in ${ITA} has the headword "close companies". ${MAY_MISS} Headwords that begin the same way (suggestions, not matches): close company.`,
     );
     const far = await getDefinition.run({ version_id: ITA, term: "zebra" }, d, signal);
     expect(far.suggestions).toEqual([]);
-    expect(far.notes).toContain(`No definition paragraph in ${ITA} has the headword "zebra".`);
+    expect(far.notes).toContain(
+      `No definition paragraph in ${ITA} has the headword "zebra". ${MAY_MISS}`,
+    );
+  });
+
+  it("names a paragraph that lists the term with others in its opening words", async () => {
+    // Only "estate" is marked as the headword of "estate in relation to land, interest in
+    // relation to land, ..., interest in land, and similar terms" (YA 1, DLM1521239).
+    const d = itaDeps(2, REVIEW_XML);
+    const out = await getDefinition.run({ version_id: ITA, term: "Interest in land" }, d, signal);
+    expect(out).toMatchObject({ total_matches: 0, suggestions: ["estate"] });
+    expect(out.notes).toContain(
+      '"Interest in land" is listed with other terms in the opening words of: estate (section YA 1 (definition_id DLM1521239)). Such a paragraph may define it too: read it to check.',
+    );
+    // A headword that is itself a list: named even when another paragraph matches exactly.
+    const listed = await getDefinition.run(
+      { version_id: ITA, term: "associated person" },
+      itaDeps(1),
+      signal,
+    );
+    expect(listed.suggestions[0]).toBe("associated, associated person, person associated");
+    // A term that is the headword is not suggested as listed.
+    const own = await getDefinition.run({ version_id: ITA, term: "estate" }, d, signal);
+    expect(own).toMatchObject({ total_matches: 1, suggestions: [] });
+  });
+
+  it("lists more than 10 paragraphs that list the term, then says there are more", async () => {
+    const paras = Array.from(
+      { length: 11 },
+      (_, i) =>
+        `<def-para id="DLM9${String(i).padStart(5, "0")}"><para><text><def-term>head ${String(i)}</def-term>, a, b, and c, means x</text></para></def-para>`,
+    ).join("");
+    const out = await getDefinition.run(
+      { version_id: ITA, term: "b" },
+      itaDeps(1, `<act><body>${paras}</body></act>`),
+      signal,
+    );
+    expect(out.suggestions).toHaveLength(11);
+    expect(out.notes.find((n) => n.startsWith('"b" is listed'))).toMatch(/head 9 .*; and more\./u);
+  });
+
+  it("offers at most 20 suggestions that begin the same way", async () => {
+    const paras = Array.from(
+      { length: 22 },
+      (_, i) =>
+        `<def-para><para><text><def-term>alpha ${String(i).padStart(2, "0")}</def-term> means x</text></para></def-para>`,
+    ).join("");
+    const out = await getDefinition.run(
+      { version_id: ITA, term: "alpha 99" },
+      itaDeps(1, `<act><body>${paras}</body></act>`),
+      signal,
+    );
+    expect(out.suggestions).toEqual(
+      Array.from({ length: 20 }, (_, i) => `alpha ${String(i).padStart(2, "0")}`),
+    );
   });
 
   it("does not match a defined term outside a definition paragraph (YC 20, BC 4)", async () => {
@@ -190,9 +248,23 @@ describe("get_definition", () => {
       lead_in: "In this Act, other than in section 12, unless the context otherwise requires,—",
     });
     const taxpayer = await getDefinition.run({ version_id: GST, term: "taxpayer" }, d, signal);
-    expect(taxpayer.matches[0]?.pointer?.targets).toEqual([
+    expect(taxpayer.matches[0]?.pointer?.references).toEqual([
       { text: "section YA 1", provision_id: "DLM1520575" },
     ]);
+  });
+
+  it("gives every cross-reference in a pointer, in order", async () => {
+    const out = await getDefinition.run(
+      { version_id: ITA, term: "full-time earner" },
+      itaDeps(1, REVIEW_XML),
+      signal,
+    );
+    expect(out.matches[0]?.pointer?.references).toEqual([
+      { text: "section MA 7", provision_id: "DLM1518419" },
+      { text: "subparts MA to MG", provision_id: "DLM1518406" },
+      { text: "MZ", provision_id: "DLM1518621" },
+    ]);
+    expect(out.notes).toContain(POINTER_NOTE);
   });
 
   it("returns a definition outside any provision, and a target with no ID", async () => {
@@ -205,7 +277,7 @@ describe("get_definition", () => {
     expect(out.matches[0]).toMatchObject({
       provision: null,
       lead_in: null,
-      pointer: { targets: [{ text: "section 9", provision_id: null }] },
+      pointer: { references: [{ text: "section 9", provision_id: null }] },
     });
   });
 
@@ -404,6 +476,26 @@ describe("caching and shared reads", () => {
     };
   }
 
+  /** An XML source whose reads each wait for their own release, and record their signals. */
+  function gatedEach(...xmls: string[]) {
+    const gates: (() => void)[] = [];
+    const signals: AbortSignal[] = [];
+    const source: ToolDeps["xml"] = (_versionId, s) => {
+      const xml = String(xmls[Math.min(signals.length, xmls.length - 1)]);
+      signals.push(s);
+      const { promise: gate, resolve } = Promise.withResolvers<undefined>();
+      gates.push(() => {
+        resolve(undefined);
+      });
+      return (async function* () {
+        await gate;
+        if (s.aborted) throw apiErrors.cancelled();
+        yield xml;
+      })();
+    };
+    return { source, release: (i: number) => gates[i]?.(), signals };
+  }
+
   /** Lets pending promises and fetches settle. */
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -455,16 +547,88 @@ describe("caching and shared reads", () => {
     const { source, release, signals } = gated(YA1_XML);
     const d: ToolDeps = { ...itaDeps(2), xml: source };
     const [one, two] = [new AbortController(), new AbortController()];
-    const a = getDefinition.run({ version_id: ITA, term: "tax" }, d, one.signal);
-    const b = getDefinition.run({ version_id: ITA, term: "tax" }, d, two.signal);
+    // Each outcome is caught at once, so the first rejection is handled while the test waits.
+    const a = getDefinition
+      .run({ version_id: ITA, term: "tax" }, d, one.signal)
+      .catch((error: unknown) => error);
+    const b = getDefinition
+      .run({ version_id: ITA, term: "tax" }, d, two.signal)
+      .catch((error: unknown) => error);
     await settle();
     one.abort();
+    // The first caller's own clean-up has run before the second leaves.
+    await settle();
     expect(signals[0]?.aborted).toBe(false);
     two.abort();
     expect(signals[0]?.aborted).toBe(true);
     release();
+    expect(await a).toMatchObject({ kind: "cancelled" });
+    expect(await b).toMatchObject({ kind: "cancelled" });
+  });
+
+  it("starts a new read for a call that comes after every caller of a read has left", async () => {
+    const { source, release, signals } = gated(YA1_XML);
+    const d: ToolDeps = { ...itaDeps(2), xml: source };
+    const one = new AbortController();
+    const a = getDefinition.run({ version_id: ITA, term: "tax" }, d, one.signal);
+    await settle();
+    one.abort();
     await expect(a).rejects.toMatchObject({ kind: "cancelled" });
-    await expect(b).rejects.toMatchObject({ kind: "cancelled" });
+    // The read is stopping but has not settled: a new call must not join it.
+    const c = getDefinition.run({ version_id: ITA, term: "close company" }, d, signal);
+    await settle();
+    expect(signals.map((s) => s.aborted)).toEqual([true, false]);
+    release();
+    expect((await c).total_matches).toBe(1);
+  });
+
+  it("forgets a caller that has finished, so cancelling it later changes nothing", async () => {
+    const { source, release, signals } = gated(YA1_XML);
+    const d: ToolDeps = { ...itaDeps(2), xml: source };
+    const one = new AbortController();
+    const a = getDefinition.run({ version_id: ITA, term: "close company" }, d, one.signal);
+    const b = getDefinition.run({ version_id: ITA, term: "close company" }, d, signal);
+    await settle();
+    release();
+    expect((await a).total_matches).toBe(1);
+    expect(getEventListeners(one.signal, "abort")).toHaveLength(0);
+    one.abort();
+    expect((await b).total_matches).toBe(1);
+    expect(signals[0]?.aborted).toBe(false);
+  });
+
+  it("does not let an older read replace the copy a refresh stored", async () => {
+    // Read 0 (an ordinary call) has the YA 1 extract; read 1 (a refresh) has the review extract.
+    const { source, release, signals } = gatedEach(YA1_XML, REVIEW_XML);
+    const d: ToolDeps = { ...itaDeps(3), xml: source, textCache: createTextCache() };
+    const a = getDefinition.run({ version_id: ITA, term: "estate" }, d, signal);
+    await settle();
+    const b = getDefinition.run({ version_id: ITA, term: "estate", refresh: true }, d, signal);
+    await settle();
+    release(1);
+    expect((await b).total_matches).toBe(1);
+    release(0);
+    expect((await a).total_matches).toBe(0);
+    // The kept copy is the refresh's.
+    const c = await getDefinition.run({ version_id: ITA, term: "estate" }, d, signal);
+    expect(c.total_matches).toBe(1);
+    expect(signals).toHaveLength(2);
+  });
+
+  it("lets a call join a refresh's read after an older read has settled", async () => {
+    const { source, release, signals } = gatedEach(YA1_XML);
+    const d: ToolDeps = { ...itaDeps(3), xml: source };
+    const a = getDefinition.run({ version_id: ITA, term: "tax" }, d, signal);
+    await settle();
+    const b = getDefinition.run({ version_id: ITA, term: "tax", refresh: true }, d, signal);
+    await settle();
+    release(0);
+    await a;
+    const c = getDefinition.run({ version_id: ITA, term: "tax" }, d, signal);
+    await settle();
+    expect(signals).toHaveLength(2);
+    release(1);
+    await Promise.all([b, c]);
   });
 
   it("does not join a read that started before a refresh call", async () => {

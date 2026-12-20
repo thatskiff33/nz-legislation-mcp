@@ -74,6 +74,57 @@ describe("headwords", () => {
     expect(words.qualifier).toBe("in the definitions of holder and implementation date");
   });
 
+  it("reads a later headword with a defining word of its own, after and", () => {
+    // From the Income Tax Act 2007: "fringe benefit tax means ... and FBT has the same meaning".
+    const later = [
+      ["{fringe benefit tax}", " means x, and ", "{FBT}", " has the same meaning"],
+      ["{a}", " means x; and ", "{b}", " and ", "{c}", " have corresponding meanings"],
+      ["{a}", " means x and ", "{b}", ", includes y"],
+      ["{a}", " means x and ", "{b}", " is defined in y"],
+    ];
+    expect(later.map((pieces) => openingWords(opening(...pieces)).headwords)).toEqual([
+      ["fringe benefit tax", "FBT"],
+      ["a", "b", "c"],
+      ["a", "b"],
+      ["a", "b"],
+    ]);
+    // The qualifier and pointer come from the first headword.
+    expect(openingWords(opening("{a}", ", for y, means x and ", "{b}", " means z"))).toEqual({
+      headwords: ["a", "b"],
+      qualifier: "for y",
+      pointer: null,
+    });
+  });
+
+  it("does not read a later term as a headword without and before it and a defining word after", () => {
+    const not = [
+      // No defining word after it.
+      ["{a}", " means x and ", "{b}", " y"],
+      // Not after "and".
+      ["{a}", " means x, or ", "{b}", " means y"],
+      ["{a}", " means the ", "{b}", " means y"],
+      // Within "the definitions of ..." (a reference).
+      ["{type}", ", in the definitions of ", "{class}", " as amended and ", "{herd}", ", means"],
+      ["{type}", ", in the definition of ", "{class}", " and ", "{herd}", ", means"],
+    ];
+    expect(not.map((pieces) => openingWords(opening(...pieces)).headwords)).toEqual([
+      ["a"],
+      ["a"],
+      ["a"],
+      ["type"],
+      ["type"],
+    ]);
+  });
+
+  it("drops a comma the term takes in", () => {
+    // From the Income Tax Act 2007, section EE 67: "<def-term>legal life,</def-term>—".
+    expect(openingWords(opening("{legal life,}", "—"))).toEqual({
+      headwords: ["legal life"],
+      qualifier: null,
+      pointer: null,
+    });
+  });
+
   it("is empty when the opening text has no term", () => {
     expect(openingWords(opening("residential portfolio—"))).toEqual({
       headwords: [],
@@ -113,7 +164,7 @@ describe("qualifier", () => {
 });
 
 describe("pointer", () => {
-  it("gives the words from the pointer on, with the linked targets", () => {
+  it("gives the words from the pointer on, with the cross-references in them", () => {
     const words = openingWords(
       opening(
         "{employee share scheme}",
@@ -124,7 +175,7 @@ describe("pointer", () => {
     );
     expect(words.pointer).toEqual({
       words: "is defined in section CE 7 (Meaning of employee share scheme)",
-      targets: [{ text: "section CE 7", href: "DLM1512798" }],
+      references: [{ text: "section CE 7", href: "DLM1512798" }],
     });
   });
 
@@ -141,7 +192,7 @@ describe("pointer", () => {
       ),
     );
     expect(words.qualifier).toBe("for section 1");
-    expect(words.pointer?.targets).toEqual([
+    expect(words.pointer?.references).toEqual([
       { text: "section 2", href: null },
       { text: "section 3", href: "DLM3" },
     ]);

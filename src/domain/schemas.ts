@@ -121,7 +121,7 @@ const MAX_DEFINED_TERM_LENGTH = 200;
 
 /** A defined term as tool input, matched exactly (case and spacing aside) against headwords. */
 export const DefinedTermSchema = freeText(MAX_DEFINED_TERM_LENGTH).describe(
-  'The defined term, as printed, e.g. "close company". Matched against the headwords of definition paragraphs, ignoring case and spacing only: hyphens, apostrophes (straight or curly) and macrons must be as printed. No fuzzy matching.',
+  "The defined term, as printed, e.g. \"close company\". Matched against the headwords of definition paragraphs, ignoring case and spacing only: hyphens and macrons must be as printed, and an apostrophe must be the same character as printed (some Acts' XML has ’, others '). No fuzzy matching.",
 );
 
 // ---------------------------------------------------------------------------
