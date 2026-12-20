@@ -20,6 +20,10 @@ A workflow (`.github/workflows/scheduled-security.yml`) is scheduled to run ever
 
 Fixes are announced in the [release notes](https://github.com/thatskiff33/nz-legislation-mcp/releases). A vulnerability in this project's own code, or in its build and release pipeline, is announced in a [security advisory](https://github.com/thatskiff33/nz-legislation-mcp/security/advisories) on this repository once the fix is released. An agent may draft the advisory; only the owner publishes it. A fix for a vulnerability in a dependency or in the container base image is named in the release notes, with its GHSA or CVE identifier, and no separate advisory is written.
 
+## Incidents
+
+What happens, who does it and in what order when a release is bad or an account or token may be compromised is in [docs/incident-plan.md](docs/incident-plan.md). How to check that what you run came from this repository is in [docs/verify.md](docs/verify.md).
+
 ## Scope
 
 In scope:
