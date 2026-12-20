@@ -348,4 +348,4 @@ export function versionInfo(record: VersionRecord): {
 }
 
 export const TEXT_SOURCE_NOTE =
-  "Text extracted from the official XML on legislation.govt.nz. Formatting is simplified (tables as rows, graphics omitted); check the official version before relying on it.";
+  "Text extracted from the official XML on legislation.govt.nz. Formatting is simplified (tables as rows, graphics omitted); check the official version on legislation.govt.nz for the exact layout and any graphics.";
