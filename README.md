@@ -428,10 +428,10 @@ provenance. Verify the signature of the digest you will run, with cosign 3.1.6 o
 that digest. A tag can later be moved; a digest cannot. Never use an unpinned `latest`.
 
 The verification command, from [docs/self-hosting.md](docs/self-hosting.md#using-a-published-image),
-which has the detail; change `1.0.1` to the release you want:
+which has the detail; change `1.1.0` to the release you want:
 
 ```sh
-digest="$(docker buildx imagetools inspect ghcr.io/thatskiff33/nz-legislation-mcp:1.0.1 \
+digest="$(docker buildx imagetools inspect ghcr.io/thatskiff33/nz-legislation-mcp:1.1.0 \
   --format '{{json .Manifest}}' | jq -r .digest)"
 cosign verify "ghcr.io/thatskiff33/nz-legislation-mcp@$digest" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -441,7 +441,8 @@ cosign verify "ghcr.io/thatskiff33/nz-legislation-mcp@$digest" \
 The identity is this repository's `container.yml` workflow, run from `main` by the release
 workflow. cosign 3.1.5 and earlier have a flaw in `cosign verify` itself
 ([GHSA-8984-84r5-8mvx](https://github.com/sigstore/cosign/security/advisories/GHSA-8984-84r5-8mvx),
-fixed in 3.1.6).
+fixed in 3.1.6). [docs/verify.md](docs/verify.md) has the result for 1.1.0, and how to pin the
+digest.
 
 </details>
 
@@ -489,6 +490,9 @@ for the owner's approval.
   provenance (see [Image verification](#image-verification)). The Claude Desktop
   bundle is not signed; its SHA-256 is listed in `SHA256SUMS` on the release. See [PUBLISHING.md](PUBLISHING.md) and
   [docs/threat-model.md](docs/threat-model.md).
+- Verify your install: [docs/verify.md](docs/verify.md) shows how to check the npm package's
+  signatures and provenance, the container image's signature, and the bundle against
+  `SHA256SUMS`, with the results for 1.1.0.
 - Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
 </details>
