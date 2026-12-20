@@ -509,10 +509,21 @@ describe("remoteKeys", () => {
     );
 
     it("makes no request for 5 seconds after a fetch of the key set times out", async () => {
-      // The fetch gives up after 10 seconds. That wait is real time, so shorten it here.
-      const timeout = AbortSignal.timeout.bind(AbortSignal);
-      vi.spyOn(AbortSignal, "timeout").mockImplementation(() => timeout(50));
-      await expectBackoff(() => undefined, { error: "JWKSTimeout", code: "ERR_JWKS_TIMEOUT" });
+      // The fetch gives up after 10 seconds of real time. Here it times out the moment its request
+      // reaches the address, which never answers: a short real timer instead could run out before
+      // the request arrived on a busy machine, and the request would then not be counted.
+      const pending: AbortController[] = [];
+      vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+        const controller = new AbortController();
+        pending.push(controller);
+        return controller.signal;
+      });
+      const timedOut = (): void => {
+        for (const controller of pending.splice(0)) {
+          controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
+        }
+      };
+      await expectBackoff(timedOut, { error: "JWKSTimeout", code: "ERR_JWKS_TIMEOUT" });
     });
 
     it("makes no request for 5 seconds after a failed fetch of a key set past its cache age", async () => {
