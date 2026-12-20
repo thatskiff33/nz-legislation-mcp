@@ -37,9 +37,15 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Outbound traffic is blocked except to these hosts (#133): the checkout (github.com) and
+      # the npm registry (pnpm, its packages and the audit). GitHub's own Actions hosts are allowed
+      # by harden-runner itself.
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            registry.npmjs.org:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -74,9 +80,19 @@ jobs:
     # None: the image is public and is read without credentials, and nothing is checked out.
     permissions: {}
     steps:
+      # Outbound traffic is blocked except to these hosts (#133): the Trivy download (a GitHub
+      # release, served from release-assets), the image in GHCR (ghcr.io and its blob host
+      # pkg-containers), Trivy's database (mirror.gcr.io) and Trivy's version check (check.trivy.dev).
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            check.trivy.dev:443
+            ghcr.io:443
+            github.com:443
+            mirror.gcr.io:443
+            pkg-containers.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
       - id: resolve
         name: Resolve the latest tag to digests
         env:
@@ -136,9 +152,18 @@ jobs:
       CERT_ISSUER: https://token.actions.githubusercontent.com
       CERT_IDENTITY: https://github.com/thatskiff33/nz-legislation-mcp/.github/workflows/container.yml@refs/heads/main
     steps:
+      # Outbound traffic is blocked except to these hosts (#133): the cosign download (a GitHub
+      # release, served from release-assets), the tags, images and signatures in GHCR (ghcr.io and
+      # its blob host pkg-containers) and Sigstore's trust data (tuf-repo-cdn).
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            ghcr.io:443
+            github.com:443
+            pkg-containers.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            tuf-repo-cdn.sigstore.dev:443
       # From cosign's GitHub release, checked against a pinned SHA-256, as Trivy is installed.
       # Not cosign-installer: its default cosign lags (v4.1.3 installs 3.1.4, v4.1.4 installs 3.1.5),
       # and both have the flaw fixed in 3.1.6.
@@ -229,9 +254,12 @@ jobs:
     permissions:
       issues: write
     steps:
+      # Outbound traffic is blocked except to the GitHub API (#133), to find, open or comment on the issue.
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
       - name: Open the issue, or comment on the open one
         env:
           GH_TOKEN: ${{ github.token }}

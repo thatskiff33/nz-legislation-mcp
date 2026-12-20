@@ -1,0 +1,223 @@
+// Outbound traffic from CI (issue #133): every job starts with harden-runner, and every job outside
+// the release workflows blocks outbound traffic except to its own reviewed list of hosts. The
+// release workflows stay in audit mode until #153. Workflow files are read as text, with the
+// strict parser of ./workflow.ts, which throws on any job, key or step it cannot place.
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { jobKeys, jobs, stepInputs, stepKeys, steps } from "./workflow.js";
+
+const ROOT = join(import.meta.dirname, "..");
+const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
+
+const HARDEN_RUNNER =
+  "uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0";
+
+/** The workflows that stay in audit mode until #153, and their jobs. */
+const AUDIT_UNTIL_153: Readonly<Record<string, readonly string[]>> = {
+  "container.yml": ["scan", "build", "merge"],
+  "release.yml": [
+    "release-please",
+    "sync-release-pr",
+    "pack",
+    "bundle-build",
+    "container-scan",
+    "npm",
+    "bundle",
+    "publish-release",
+  ],
+};
+
+/** A job of release.yml that calls a workflow of this repository instead of running steps. */
+const CALLS = { file: "release.yml", job: "container", uses: "./.github/workflows/container.yml" };
+
+const NPM = ["github.com:443", "registry.npmjs.org:443"];
+
+/**
+ * Each job's allow-list, as reviewed (#133; the evidence for each host is in the pull request).
+ * A host added to a workflow must be added here too, so that review sees it.
+ */
+const ALLOWED: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  "ci.yml": { check: NPM, audit: NPM, bundle: NPM, "publish-dry-run": NPM },
+  "codeql.yml": {
+    analyse: [
+      "api.github.com:443",
+      "github.com:443",
+      "release-assets.githubusercontent.com:443",
+      "uploads.github.com:443",
+    ],
+  },
+  "dependency-review.yml": {
+    review: [
+      "api.deps.dev:443",
+      "api.github.com:443",
+      "api.securityscorecards.dev:443",
+      "github.com:443",
+    ],
+  },
+  "scheduled-security.yml": {
+    audit: NPM,
+    scan: [
+      "check.trivy.dev:443",
+      "ghcr.io:443",
+      "github.com:443",
+      "mirror.gcr.io:443",
+      "pkg-containers.githubusercontent.com:443",
+      "release-assets.githubusercontent.com:443",
+    ],
+    signatures: [
+      "ghcr.io:443",
+      "github.com:443",
+      "pkg-containers.githubusercontent.com:443",
+      "release-assets.githubusercontent.com:443",
+      "tuf-repo-cdn.sigstore.dev:443",
+    ],
+    report: ["api.github.com:443"],
+  },
+  "scorecard.yml": {
+    analysis: [
+      "api.deps.dev:443",
+      "api.github.com:443",
+      "api.osv.dev:443",
+      "api.scorecard.dev:443",
+      "fulcio.sigstore.dev:443",
+      "github.com:443",
+      "oss-fuzz-build-logs.storage.googleapis.com:443",
+      "rekor.sigstore.dev:443",
+      "tuf-repo-cdn.sigstore.dev:443",
+      "www.bestpractices.dev:443",
+    ],
+  },
+  "secret-scan.yml": {
+    gitleaks: ["api.github.com:443", "github.com:443", "release-assets.githubusercontent.com:443"],
+  },
+};
+
+/** What a job's harden-runner step allows, or why it does not block. */
+type Egress =
+  { readonly policy: "audit" } | { readonly policy: "block"; readonly hosts: readonly string[] };
+
+/**
+ * The egress settings of a job's harden-runner step, read strictly: the step must be the job's
+ * first, have only `uses` and `with`, and have exactly `egress-policy: audit`, or exactly
+ * `egress-policy: block` then `allowed-endpoints: >` with one host:port per line. Any other
+ * input (a policy from StepSecurity's store, a deny list, telemetry switched off) is an error,
+ * because each can change what is allowed without the list here changing.
+ */
+function egressOf(job: string): Egress {
+  const first = steps(job)[0] ?? "";
+  if (first.split("\n")[0] !== HARDEN_RUNNER)
+    throw new Error("harden-runner is not the first step");
+  if (stepKeys(first).join(",") !== "uses,with") throw new Error("unexpected harden-runner keys");
+  const [policy, list, ...hosts] = stepInputs(first);
+  if (policy === "egress-policy: audit" && list === undefined) return { policy: "audit" };
+  if (policy !== "egress-policy: block" || list !== "allowed-endpoints: >") {
+    throw new Error(`unexpected harden-runner inputs: ${stepInputs(first).join(" | ")}`);
+  }
+  for (const host of hosts) {
+    // A name and a port; no wildcard, no scheme, no path, no second entry on the line.
+    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+:\d{1,5}$/u.test(host)) {
+      throw new Error(`not a host:port: "${host}"`);
+    }
+  }
+  return { policy: "block", hosts };
+}
+
+describe("harden-runner in every workflow", () => {
+  const files = readdirSync(join(ROOT, ".github/workflows")).filter((name) =>
+    /\.ya?ml$/u.test(name),
+  );
+  const all = files.map((file) => ({ file, jobs: jobs(read(`.github/workflows/${file}`)) }));
+
+  it("covers every workflow: each is either in block mode or listed for #153", () => {
+    expect([...files].sort()).toEqual(
+      [...Object.keys(ALLOWED), ...Object.keys(AUDIT_UNTIL_153)].sort(),
+    );
+  });
+
+  it("starts every job with harden-runner, except the one that calls container.yml", () => {
+    for (const { file, jobs: found } of all) {
+      for (const [id, job] of found) {
+        if (file === CALLS.file && id === CALLS.job) {
+          expect(jobKeys(job).get("uses")).toBe(CALLS.uses);
+          expect(steps(job)).toEqual([]);
+          continue;
+        }
+        expect(steps(job)[0]?.split("\n")[0], `${file} ${id}`).toBe(HARDEN_RUNNER);
+      }
+    }
+  });
+
+  it("blocks outbound traffic in every job outside the release workflows, to its own list", () => {
+    for (const [file, expected] of Object.entries(ALLOWED)) {
+      const found =
+        all.find((workflow) => workflow.file === file)?.jobs ?? new Map<string, string>();
+      expect([...found.keys()], file).toEqual(Object.keys(expected));
+      for (const [id, job] of found) {
+        const egress = egressOf(job);
+        expect(egress.policy, `${file} ${id}`).toBe("block");
+        const hosts = egress.policy === "block" ? egress.hosts : [];
+        expect(hosts.length, `${file} ${id}`).toBeGreaterThan(0);
+        // Sorted and without repeats, so a diff shows exactly what was added or taken away.
+        expect(hosts, `${file} ${id}`).toEqual([...new Set(hosts)].sort());
+        expect(hosts, `${file} ${id}`).toEqual(expected[id]);
+      }
+    }
+  });
+
+  it("keeps the release workflows in audit mode until #153", () => {
+    for (const [file, expected] of Object.entries(AUDIT_UNTIL_153)) {
+      const found =
+        all.find((workflow) => workflow.file === file)?.jobs ?? new Map<string, string>();
+      const stepped = [...found.keys()].filter((id) => !(file === CALLS.file && id === CALLS.job));
+      expect(stepped, file).toEqual(expected);
+      for (const id of stepped) {
+        expect(egressOf(found.get(id) ?? ""), `${file} ${id}`).toEqual({ policy: "audit" });
+      }
+    }
+  });
+});
+
+describe("egressOf", () => {
+  const job = (...inputs: string[]): string =>
+    [
+      "  job:",
+      "    steps:",
+      `      - ${HARDEN_RUNNER}`,
+      "        with:",
+      ...inputs.map((line) => `          ${line}`),
+      "      - run: true",
+      "",
+    ].join("\n");
+
+  it("reads audit mode, and block mode with its hosts", () => {
+    expect(egressOf(job("egress-policy: audit"))).toEqual({ policy: "audit" });
+    expect(
+      egressOf(job("egress-policy: block", "allowed-endpoints: >", "  github.com:443")),
+    ).toEqual({ policy: "block", hosts: ["github.com:443"] });
+  });
+
+  it.each([
+    ["a list on one line", ["egress-policy: block", 'allowed-endpoints: "github.com:443"']],
+    ["a wildcard", ["egress-policy: block", "allowed-endpoints: >", "  *.github.com:443"]],
+    ["no port", ["egress-policy: block", "allowed-endpoints: >", "  github.com"]],
+    ["two on a line", ["egress-policy: block", "allowed-endpoints: >", "  a.com:443 b.com:443"]],
+    ["a policy from the store", ["egress-policy: block", "use-policy-store: true"]],
+    ["audit with a list", ["egress-policy: audit", "allowed-endpoints: >", "  github.com:443"]],
+    ["telemetry off", ["egress-policy: audit", "disable-telemetry: true"]],
+    ["no policy", ["allowed-endpoints: >", "  github.com:443"]],
+  ])("refuses %s", (_name, inputs) => {
+    expect(() => egressOf(job(...inputs))).toThrow();
+  });
+
+  it("refuses a job whose first step is not harden-runner, or has other keys", () => {
+    expect(() => egressOf(job("egress-policy: audit").replace(HARDEN_RUNNER, "run: true"))).toThrow(
+      "not the first step",
+    );
+    expect(() =>
+      egressOf(
+        job("egress-policy: audit").replace("        with:", "        if: false\n        with:"),
+      ),
+    ).toThrow("unexpected harden-runner keys");
+  });
+});
