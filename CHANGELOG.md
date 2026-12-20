@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.1](https://github.com/thatskiff33/nz-legislation-mcp/compare/v1.1.0...v1.1.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* drop the legal advice and rely-on wording, keep the pointer to the official version ([#158](https://github.com/thatskiff33/nz-legislation-mcp/issues/158)) ([4d93948](https://github.com/thatskiff33/nz-legislation-mcp/commit/4d93948fa82c7510afbc33b6014d221a28a5d3aa))
+* **http:** accept LEGISLATION_NZ_HTTP_PORT=0 and log the port actually bound ([#169](https://github.com/thatskiff33/nz-legislation-mcp/issues/169)) ([dc57a8b](https://github.com/thatskiff33/nz-legislation-mcp/commit/dc57a8bc944351020141af53f931c0c805c3c429))
+
 ## [1.1.0](https://github.com/thatskiff33/nz-legislation-mcp/compare/v1.0.2...v1.1.0) (2026-12-20)
 
 
