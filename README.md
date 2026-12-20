@@ -8,8 +8,8 @@ from Claude, ChatGPT/Codex, Cursor, Grok and other MCP clients, using your own A
 [GitHub releases](https://github.com/thatskiff33/nz-legislation-mcp/releases) page, and as the container image
 `ghcr.io/thatskiff33/nz-legislation-mcp`.
 
-Not an official Parliamentary Counsel Office product. Always check the official
-version on [legislation.govt.nz](https://www.legislation.govt.nz) before relying on it.
+Not an official Parliamentary Counsel Office product. The official version is on
+[legislation.govt.nz](https://www.legislation.govt.nz).
 
 ## What it can do
 

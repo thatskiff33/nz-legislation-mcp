@@ -52,7 +52,7 @@ describe("search_legislation", () => {
       permalink: "https://www.legislation.govt.nz/act/public/1914/3/en/1914-07-31/",
     });
     expect(out.results[0]).not.toHaveProperty("links"); // kept small; get_legislation gives links
-    expect(out.notes).toHaveLength(1);
+    expect(out.notes).toEqual(["Unofficial tool. The official version is on legislation.govt.nz."]);
     expect(fake.calls[0]?.url).toContain("search_term=income+tax");
   });
 

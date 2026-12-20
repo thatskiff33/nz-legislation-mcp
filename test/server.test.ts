@@ -39,6 +39,13 @@ describe("server", () => {
     expect(c.getInstructions()).toContain("Typical flow: search_legislation to find a work_id");
   });
 
+  it("points to the official version, in plain words", () => {
+    expect(SERVER_INSTRUCTIONS).toContain(
+      "and point the user to the official version on legislation.govt.nz.",
+    );
+    expect(SERVER_INSTRUCTIONS).not.toMatch(/legal advice|\brely|\brelying/iu);
+  });
+
   it("tells the model how far results can lag the live API, and what to do about it", () => {
     expect(SERVER_INSTRUCTIONS.split("\n").at(-1)).toBe(
       "Results can be behind the live API, because this server keeps them in memory: searches, version lists and version details for up to 1 day, and provision text for up to 7 days. A result that used a kept copy says when it was fetched, in its notes. If it matters whether something was published recently, repeat the call with refresh: true to ask PCO again, or tell the user to check legislation.govt.nz.",

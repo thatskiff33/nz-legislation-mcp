@@ -94,7 +94,11 @@ describe("resource templates", () => {
     expect(text).toContain(
       "# Waitangi Day Act 1976, section 6A: Relationship with Holidays Act 2003",
     );
-    expect(text.trimEnd().endsWith("check the official version before relying on it.")).toBe(true);
+    expect(
+      text
+        .trimEnd()
+        .endsWith("check the official version on legislation.govt.nz for the exact layout."),
+    ).toBe(true);
     // "CA%201" is decoded to "CA 1": valid, but not in this Act, so it is "not found" (not an
     // invalid label), which proves it was decoded.
     const err = await c
@@ -336,7 +340,8 @@ describe("prompts", () => {
     expect(text).toContain('deals with this topic: "tax".');
     expect(text).toContain("as at today");
     expect(text).toContain("search content if a title search finds nothing");
-    expect(text).toContain("not legal advice");
+    expect(text).toContain("Point me to the official version on legislation.govt.nz.");
+    expect(text).not.toMatch(/legal advice|\brely|\brelying/iu);
 
     const full = promptText(
       await c.getPrompt({
