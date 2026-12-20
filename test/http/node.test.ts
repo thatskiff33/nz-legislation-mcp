@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import type { Server } from "node:http";
 import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
@@ -78,9 +79,14 @@ describe("listen", () => {
     const released = new Promise<void>((resolve) => {
       cancelled = resolve;
     });
+    let received!: () => void;
+    const arrived = new Promise<void>((resolve) => {
+      received = resolve;
+    });
     server = await listen(
-      () =>
-        Promise.resolve(
+      () => {
+        received();
+        return Promise.resolve(
           new Response(
             new ReadableStream({
               // An endless body: only a cancel ends it.
@@ -92,17 +98,20 @@ describe("listen", () => {
               },
             }),
           ),
-        ),
+        );
+      },
       { host: "127.0.0.1", port: 0, logger: silentLogger },
     );
-    // A raw client that sends a request, never reads, then goes away.
+    // A raw client that sends a request, never reads, then goes away. It goes only once the handler
+    // has its request: a real timer instead could run out on a busy machine before the request was
+    // even sent, and then no response would start and nothing would be released.
     const { port } = server.address() as AddressInfo;
     const socket = connect(port, "127.0.0.1");
     socket.pause();
     socket.write("GET /stall HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await arrived;
     socket.destroy();
-    await released; // would hang (test timeout) if the writer waited for "drain" for ever
+    await released; // would hang (test timeout) if the body were never cancelled
   });
 
   it("cancels the body when the client goes while the producer is waiting", async () => {
@@ -131,6 +140,14 @@ describe("listen", () => {
     expect(response.status).toBe(200);
     controller.abort();
     await released;
+  });
+
+  it("stops waiting for drain when the response closes first", async () => {
+    const res = new EventEmitter() as unknown as Parameters<typeof drainedOrClosed>[0];
+    const waiting = drainedOrClosed(res);
+    res.emit("close");
+    expect(await waiting).toBe(false); // would hang (test timeout) if it waited for "drain" for ever
+    expect(res.listenerCount("drain") + res.listenerCount("close")).toBe(0);
   });
 
   it("does not wait for drain on a response that is already closed", async () => {
@@ -194,7 +211,13 @@ describe("listen", () => {
   });
 
   it("aborts the request signal when the client disconnects", async () => {
+    // The client goes only once the handler has its request. A short real timer instead could run
+    // out before the request arrived on a busy machine, and the handler would then see no disconnect.
     let aborted: Promise<boolean> = Promise.resolve(false);
+    let received!: () => void;
+    const arrived = new Promise<void>((resolve) => {
+      received = resolve;
+    });
     server = await listen(
       (request) => {
         aborted = new Promise((resolve) => {
@@ -202,13 +225,14 @@ describe("listen", () => {
             resolve(true);
           });
         });
+        received();
         return new Promise(() => undefined); // never answers
       },
       { host: "127.0.0.1", port: 0, logger: silentLogger },
     );
     const controller = new AbortController();
     const pending = fetch(`${base()}/slow`, { signal: controller.signal }).catch(() => undefined);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await arrived;
     controller.abort();
     await pending;
     expect(await aborted).toBe(true);
