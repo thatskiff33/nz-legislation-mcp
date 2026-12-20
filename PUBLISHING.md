@@ -279,7 +279,7 @@ done when the pull request for #131 has merged and code owner review is turned o
      should show `REVIEW_REQUIRED` and `BLOCKED` on an open pull request until the owner
      approves it.
    - Approval of every pull request: since 20 December 2026 the `main` ruleset (`protect-main`)
-     requires 1 approving review on every pull request, approval of the most recent push by
+     requires 1 approving review on every pull request, approval of the most recent reviewable push by
      someone other than the pusher, and resolved review threads. Its 8 required status checks
      are strict, so a branch must be up to date with `main` before it merges. The owner approves
      every pull request, release-please and Dependabot pull requests included (owner decision,
