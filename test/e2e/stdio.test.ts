@@ -90,26 +90,36 @@ describe("stdio binary", () => {
 
 describe("http binary", () => {
   it("serves MCP over HTTP on loopback", async () => {
-    const port = 40_000 + Math.floor(Math.random() * 20_000);
+    // Port 0: the system picks a free port, and the server reports it in its "listening" log
+    // line on stderr (stdout is reserved for MCP). A random fixed port could already be in use
+    // (#167).
     const child = spawn(process.execPath, [CLI, "http"], {
       env: {
         LEGISLATION_NZ_API_KEY: DUMMY_KEY,
-        LEGISLATION_NZ_HTTP_PORT: String(port),
+        LEGISLATION_NZ_HTTP_PORT: "0",
         PATH: process.env["PATH"] ?? "",
       },
       stdio: ["ignore", "ignore", "pipe"],
     });
     try {
-      await new Promise<void>((resolve, reject) => {
+      const port = await new Promise<number>((resolve, reject) => {
         let log = "";
         child.stderr.on("data", (d: Buffer) => {
           log += d.toString();
-          if (log.includes('"message":"listening"')) resolve();
+          // Only whole lines: a chunk can end part-way through one.
+          const line = log
+            .split("\n")
+            .slice(0, -1)
+            .find((l) => l.includes('"message":"listening"'));
+          if (line === undefined) return;
+          const { address } = JSON.parse(line) as { address: string };
+          resolve(Number(new URL(address).port));
         });
         child.on("exit", (code) => {
           reject(new Error(`exited ${String(code)}: ${log}`));
         });
       });
+      expect(port).toBeGreaterThan(0);
       const client = new Client({ name: "e2e-http", version: "0.0.0" });
       await client.connect(
         new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(port)}/mcp`)),
