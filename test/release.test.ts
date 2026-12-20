@@ -71,6 +71,7 @@ describe("release workflow", () => {
       "container-scan",
       "npm",
       "bundle",
+      "sign",
       "container",
       "publish-release",
     ]);
@@ -174,6 +175,24 @@ describe("release workflow", () => {
       ],
       run: ['echo "$SHA256  npm-tarball/$TARBALL" | sha256sum --check --strict'],
     };
+    // The bundle job and the sign job check both files and write SHA256SUMS the same way, so the
+    // sign job signs the same bytes the bundle job attaches (#164).
+    const sumsCheck = {
+      env: [
+        "TARBALL: ${{ needs.pack.outputs.tarball }}",
+        "NPM_SHA256: ${{ needs.pack.outputs.sha256 }}",
+        "BUNDLE_SHA256: ${{ needs.bundle-build.outputs.sha256 }}",
+      ],
+      run: [
+        "|",
+        'for sha in "$NPM_SHA256" "$BUNDLE_SHA256"; do',
+        '[[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "Not a SHA-256: $sha" >&2; exit 1; }',
+        "done",
+        "cd assets",
+        `printf '%s  %s\\n' "$NPM_SHA256" "$TARBALL" "$BUNDLE_SHA256" "nz-legislation-mcp.mcpb" > SHA256SUMS`,
+        "sha256sum --check --strict SHA256SUMS",
+      ],
+    };
     const guarded = [
       {
         name: "bundle-build",
@@ -248,22 +267,7 @@ describe("release workflow", () => {
           ["name", "env", "run"],
           ["name", "env", "run"],
         ],
-        check: {
-          env: [
-            "TARBALL: ${{ needs.pack.outputs.tarball }}",
-            "NPM_SHA256: ${{ needs.pack.outputs.sha256 }}",
-            "BUNDLE_SHA256: ${{ needs.bundle-build.outputs.sha256 }}",
-          ],
-          run: [
-            "|",
-            'for sha in "$NPM_SHA256" "$BUNDLE_SHA256"; do',
-            '[[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "Not a SHA-256: $sha" >&2; exit 1; }',
-            "done",
-            "cd assets",
-            `printf '%s  %s\\n' "$NPM_SHA256" "$TARBALL" "$BUNDLE_SHA256" "nz-legislation-mcp.mcpb" > SHA256SUMS`,
-            "sha256sum --check --strict SHA256SUMS",
-          ],
-        },
+        check: sumsCheck,
         sends: (step: string): boolean =>
           run(step).some((line) => line.startsWith("gh release upload ")),
         // The upload names the checked files by path, and reads no other job output.
@@ -280,6 +284,93 @@ describe("release workflow", () => {
           null,
           null,
         ],
+      },
+      {
+        // Signs only the checked files: no step before the hand-over to publish-release can be
+        // skipped, and the signing step names the two files and comes after the check (#164).
+        name: "sign",
+        jobKeys: [
+          "needs",
+          "runs-on",
+          "timeout-minutes",
+          "environment",
+          "permissions",
+          "outputs",
+          "steps",
+        ],
+        stepKeys: [
+          ["uses", "with"],
+          ["uses", "with"],
+          ["uses", "with"],
+          ["name", "env", "run"],
+          ["name", "env", "run"],
+          ["name", "env", "run"],
+          ["id", "uses", "with"],
+          ["id", "env", "run"],
+          ["uses", "with"],
+        ],
+        check: sumsCheck,
+        sends: (step: string): boolean => step.startsWith("uses: actions/upload-artifact@"),
+        reads: (step: string): boolean => step.startsWith("name: Sign the bundle and SHA256SUMS"),
+        readsEnv: [
+          "CERT_ISSUER: https://token.actions.githubusercontent.com",
+          "CERT_IDENTITY: https://github.com/thatskiff33/nz-legislation-mcp/.github/workflows/release.yml@refs/heads/main",
+        ],
+        readsRun: [
+          "|",
+          "cd assets",
+          "for file in nz-legislation-mcp.mcpb SHA256SUMS; do",
+          'cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"',
+          'cosign verify-blob --bundle "$file.sigstore.json" --certificate-oidc-issuer "$CERT_ISSUER" --certificate-identity "$CERT_IDENTITY" "$file"',
+          "done",
+        ],
+        actions: [
+          "step-security/harden-runner",
+          "actions/download-artifact",
+          "actions/download-artifact",
+          null,
+          null,
+          null,
+          "actions/attest",
+          null,
+          "actions/upload-artifact",
+        ],
+      },
+      {
+        // Attaches the signature and provenance files it checked against the sign job's outputs.
+        name: "publish-release",
+        jobKeys: ["needs", "runs-on", "timeout-minutes", "permissions", "steps"],
+        stepKeys: [
+          ["uses", "with"],
+          ["uses", "with"],
+          ["name", "env", "run"],
+          ["name", "env", "run"],
+        ],
+        check: {
+          env: [
+            "MCPB_SIGSTORE_SHA256: ${{ needs.sign.outputs.mcpb_sigstore_sha256 }}",
+            "SUMS_SIGSTORE_SHA256: ${{ needs.sign.outputs.sums_sigstore_sha256 }}",
+            "INTOTO_SHA256: ${{ needs.sign.outputs.intoto_sha256 }}",
+          ],
+          run: [
+            "|",
+            'for sha in "$MCPB_SIGSTORE_SHA256" "$SUMS_SIGSTORE_SHA256" "$INTOTO_SHA256"; do',
+            '[[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "Not a SHA-256: $sha" >&2; exit 1; }',
+            "done",
+            "cd signatures",
+            `printf '%s  %s\\n' "$MCPB_SIGSTORE_SHA256" "nz-legislation-mcp.mcpb.sigstore.json" "$SUMS_SIGSTORE_SHA256" "SHA256SUMS.sigstore.json" "$INTOTO_SHA256" "nz-legislation-mcp.intoto.jsonl" > "$RUNNER_TEMP/signatures.sha256"`,
+            'sha256sum --check --strict "$RUNNER_TEMP/signatures.sha256"',
+          ],
+        },
+        sends: (step: string): boolean =>
+          run(step).some((line) => line.startsWith("gh release upload ")),
+        reads: (step: string): boolean =>
+          run(step).some((line) => line.startsWith("gh release upload ")),
+        readsEnv: ["GH_TOKEN: ${{ github.token }}", "TAG: ${{ needs.release-please.outputs.tag }}"],
+        readsRun: [
+          'gh release upload "$TAG" signatures/nz-legislation-mcp.mcpb.sigstore.json signatures/SHA256SUMS.sigstore.json signatures/nz-legislation-mcp.intoto.jsonl --clobber --repo "$GITHUB_REPOSITORY"',
+        ],
+        actions: ["step-security/harden-runner", "actions/download-artifact", null, null],
       },
     ];
     for (const expected of guarded) {
@@ -448,7 +539,12 @@ describe("release workflow", () => {
         step.replace("ref: ${{ inputs.tag }}", "ref: ${{ needs.release-please.outputs.tag }}"),
       );
     const prePublish = steps(job("container-scan"));
-    expect(prePublish).toEqual(expected);
+    // Except the first step, harden-runner: each job has its own allow-list (#153; the publishing
+    // job also pushes to ghcr.io), pinned in ./harden-runner.test.ts.
+    expect(prePublish[0]?.split("\n")[0]).toBe(expected[0]?.split("\n")[0]);
+    expect(prePublish[0]).toContain("step-security/harden-runner@");
+    expect(prePublish.slice(1)).toEqual(expected.slice(1));
+    expect(prePublish.length).toBe(expected.length);
     // Equal is not enough: both could be weakened together. So each step's own keys are pinned.
     // None has `if`, `continue-on-error` or a step-level `env`, except the Trivy install's two
     // variables, so no step can be switched off and no setting can reach Trivy another way.
@@ -636,9 +732,9 @@ describe("release workflow", () => {
       );
     };
     const publishing = [...all.keys()].filter((name) => publishes(job(name)));
-    expect(publishing).toEqual(["npm", "bundle", "container", "publish-release"]);
-    // The three that publish each name the scan themselves, so none relies on another's needs.
-    for (const name of ["npm", "bundle", "container"]) {
+    expect(publishing).toEqual(["npm", "bundle", "sign", "container", "publish-release"]);
+    // The four that publish each name the scan themselves, so none relies on another's needs.
+    for (const name of ["npm", "bundle", "sign", "container"]) {
       expect(needs(job(name)), name).toContain("container-scan");
     }
     for (const name of publishing) expect([...ancestors(name)], name).toContain("container-scan");
@@ -673,6 +769,7 @@ describe("release workflow", () => {
       "timeout-minutes",
       "environment",
       "permissions",
+      "outputs",
       "steps",
     ]);
     expect(jobKeys(called("build")).get("if")).toBe("github.event_name != 'pull_request'");
@@ -773,8 +870,135 @@ describe("release workflow", () => {
 
   it("publishes the draft GitHub release only after every artefact is out", () => {
     const publish = job("publish-release");
-    expect(publish).toContain("needs: [release-please, npm, bundle, container]");
+    expect(publish).toContain("needs: [release-please, npm, bundle, sign, container]");
     expect(publish).toContain('gh release edit "$TAG" --draft=false');
+  });
+
+  it("signs and attests the checked bundle and SHA256SUMS, and attaches them before publishing (#164)", () => {
+    const sign = job("sign");
+    const signSteps = steps(sign);
+    const run = (step: string): string[] =>
+      runLines(`        ${step}`)
+        .map(({ text }) => text.trim())
+        .filter((text) => text !== "");
+    const env = (step: string): string[] =>
+      nested(`        ${step}`, "env", 8).map((line) => line.trim());
+    const at = (all: string[], start: string): number => {
+      const found = all.filter((step) => step.startsWith(start));
+      if (found.length !== 1) throw new Error(`expected one step starting "${start}"`);
+      return all.indexOf(found[0] ?? "");
+    };
+
+    // Every job's permissions, as written. Only the sign job may hold attestations: write, and
+    // only npm, sign and the container may mint an OIDC token. No other job's rights changed.
+    const permissions = Object.fromEntries(
+      [...all.keys()].map((name) => [
+        name,
+        nested(job(name), "permissions", 4).map((line) => line.trim()),
+      ]),
+    );
+    expect(permissions).toEqual({
+      "release-please": ["contents: read"],
+      "sync-release-pr": ["contents: read"],
+      pack: ["contents: read"],
+      "bundle-build": ["contents: read"],
+      "container-scan": ["contents: read"],
+      npm: ["contents: read", "id-token: write"],
+      bundle: ["contents: write"],
+      sign: ["contents: read", "id-token: write", "attestations: write"],
+      container: ["contents: read", "packages: write", "id-token: write", "security-events: write"],
+      "publish-release": ["contents: write"],
+    });
+
+    // It waits on the release environment with the other publishing jobs, for the same jobs.
+    expect(jobKeys(sign).get("environment")).toBe("release");
+    expect(needs(sign)).toEqual(["release-please", "pack", "bundle-build", "container-scan"]);
+
+    // Order: check the files, install cosign, sign, attest, collect, hand over.
+    const order = [
+      at(signSteps, "name: Verify both artefacts and write SHA256SUMS"),
+      at(signSteps, "name: Install cosign (pinned, checksum verified)"),
+      at(signSteps, "name: Sign the bundle and SHA256SUMS"),
+      at(signSteps, "id: attest"),
+      at(signSteps, "id: signatures"),
+      at(signSteps, "uses: actions/upload-artifact@"),
+    ];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order.at(-1)).toBe(signSteps.length - 1);
+
+    // cosign comes from its GitHub release and is checked against a pinned SHA-256, exactly as
+    // scheduled-security.yml installs it, at the same version and checksum.
+    const install = signSteps[order[1] ?? -1] ?? "";
+    const scheduled = readFileSync(join(ROOT, ".github/workflows/scheduled-security.yml"), "utf8");
+    const scheduledInstall =
+      steps(jobs(scheduled).get("signatures") ?? "").find((step) =>
+        step.startsWith("name: Install cosign (pinned, checksum verified)"),
+      ) ?? "";
+    expect(run(install)).toEqual(run(scheduledInstall));
+    expect(run(install)).toContain(
+      'echo "$COSIGN_SHA256  $RUNNER_TEMP/cosign" | sha256sum --check --strict',
+    );
+    expect(env(install)).toEqual([
+      `COSIGN_VERSION: ${pin(scheduled, "COSIGN_VERSION")}`,
+      `COSIGN_SHA256: ${pin(scheduled, "COSIGN_SHA256")}`,
+    ]);
+    expect(pin(scheduled, "COSIGN_SHA256")).toMatch(/^[0-9a-f]{64}$/u);
+
+    // The attestation's subjects are the two checked files, and nothing else is set.
+    expect(stepInputs(signSteps[order[3] ?? -1] ?? "")).toEqual([
+      "subject-path: |",
+      "assets/nz-legislation-mcp.mcpb",
+      "assets/SHA256SUMS",
+    ]);
+
+    // The files handed over are the two signatures and the attestation, and their SHA-256 are
+    // the job outputs publish-release checks against.
+    const collect = signSteps[order[4] ?? -1] ?? "";
+    expect(env(collect)).toEqual(["PROVENANCE: ${{ steps.attest.outputs.bundle-path }}"]);
+    expect(run(collect)).toEqual([
+      "|",
+      "mkdir -p signatures",
+      "mv assets/nz-legislation-mcp.mcpb.sigstore.json assets/SHA256SUMS.sigstore.json signatures/",
+      'cp -- "$PROVENANCE" signatures/nz-legislation-mcp.intoto.jsonl',
+      "cd signatures",
+      "{",
+      `echo "mcpb_sigstore_sha256=$(sha256sum -- nz-legislation-mcp.mcpb.sigstore.json | cut -d' ' -f1)"`,
+      `echo "sums_sigstore_sha256=$(sha256sum -- SHA256SUMS.sigstore.json | cut -d' ' -f1)"`,
+      `echo "intoto_sha256=$(sha256sum -- nz-legislation-mcp.intoto.jsonl | cut -d' ' -f1)"`,
+      '} >> "$GITHUB_OUTPUT"',
+      'sha256sum -- * >> "$GITHUB_STEP_SUMMARY"',
+    ]);
+    expect(nested(sign, "outputs", 4)).toEqual([
+      "      mcpb_sigstore_sha256: ${{ steps.signatures.outputs.mcpb_sigstore_sha256 }}",
+      "      sums_sigstore_sha256: ${{ steps.signatures.outputs.sums_sigstore_sha256 }}",
+      "      intoto_sha256: ${{ steps.signatures.outputs.intoto_sha256 }}",
+    ]);
+    expect(stepInputs(signSteps[order[5] ?? -1] ?? "")).toEqual([
+      "name: release-signatures",
+      "path: signatures/",
+      "if-no-files-found: error",
+      "retention-days: 7",
+    ]);
+    for (const [name, text] of all) {
+      expect(artifacts(text, "upload").includes("release-signatures"), name).toBe(name === "sign");
+      expect(artifacts(text, "download").includes("release-signatures"), name).toBe(
+        name === "publish-release",
+      );
+    }
+
+    // publish-release attaches them while the release is a draft: the upload is the step just
+    // before the publish, which is the last step, and the release is published nowhere else.
+    const publish = steps(job("publish-release"));
+    const uploadAt = at(publish, "name: Attach the signature and provenance files to the release");
+    const publishAt = at(publish, "name: Publish the release");
+    expect(publishAt).toBe(publish.length - 1);
+    expect(uploadAt).toBe(publishAt - 1);
+    expect(run(publish[publishAt] ?? "")).toEqual([
+      'gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"',
+    ]);
+    expect(commands(workflow).split("--draft=false")).toHaveLength(2);
+    expect(needs(job("publish-release"))).toContain("sign");
+    expect(needs(job("publish-release"))).toContain("bundle");
   });
 
   it("keeps ${{ }} expressions out of run steps, including multi-line bodies", () => {

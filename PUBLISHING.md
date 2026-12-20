@@ -36,26 +36,42 @@ leaves GitHub. The merge does make the Git tag public and moves the Claude Code 
      the Claude Desktop bundle from it with the standard `zip` command: no third-party tool runs
      in a release. It cannot change what npm publishes: tampering with the tarball artifact fails
      the checksum check and stops the release.
-   - The publishing jobs use the `release` environment: `npm` and `bundle` in `release.yml`,
-     and in `container.yml` the two `build` jobs (one for each architecture) and `merge`. Each
+   - The publishing jobs use the `release` environment: `npm`, `bundle` and `sign` in
+     `release.yml`, and in `container.yml` the two `build` jobs (one for each architecture) and `merge`. Each
      waits there for the owner's approval and the 30-minute timer, and publishes nothing until
      both have passed (see "Approving the release run"). `merge` starts only when both builds
      have finished, so it reaches the gate after the others. Cancelling the workflow run, or
      rejecting the approval, while a job waits stops that job before it publishes. The npm and
      bundle jobs install nothing, run no project tooling, and verify every file against the
-     job-output checksums before using it:
+     job-output checksums before using it (the sign job verifies them too, and installs only
+     cosign):
      - npm: publishes the checked tarball with provenance, using trusted publishing (no npm
        token is stored).
      - Claude Desktop bundle: attached to the draft GitHub release with SHA-256 checksums.
+     - Signatures (#164): `sign` checks the bundle and the tarball against the job outputs and
+       writes `SHA256SUMS` exactly as the bundle job does. It installs cosign 3.1.6 from its
+       GitHub release (checked against a pinned SHA-256), signs the bundle and `SHA256SUMS` with
+       cosign (keyless, as `release.yml` on `main`), and checks each signature straight away.
+       It then attests their SLSA build provenance with `actions/attest`, which stores the
+       attestation in GitHub's attestation store. It is the only job with `attestations: write`,
+       and it cannot write to the release (`contents: read`): it hands
+       `nz-legislation-mcp.mcpb.sigstore.json`, `SHA256SUMS.sigstore.json` and
+       `nz-legislation-mcp.intoto.jsonl` to `publish-release` as an artifact, with their SHA-256
+       as job outputs. Signing writes to Sigstore's public transparency log and to GitHub's
+       attestation store, and neither can be undone, so it waits for the same approval.
      - Container: each architecture (`linux/amd64`, `linux/arm64`) is built from the release tag
        on its own native runner (inside BuildKit, without access to the publishing credentials),
        scanned, and pushed by digest with an SBOM and provenance. This is a second build and a
        second scan: the images `container-scan` built are not kept, so the image that is pushed
-       is scanned just before its push. A merge job then installs cosign, tags the
-       multi-architecture image on `ghcr.io/thatskiff33/nz-legislation-mcp` and signs it with
-       cosign (keyless). The digests are printed in the job summaries.
-4. `publish-release` publishes the draft GitHub release once npm, the bundle and the container
-   have all succeeded. It does not use the `release` environment itself.
+       is scanned just before its push. A merge job then installs cosign (pinned to 3.1.6), tags
+       the multi-architecture image on `ghcr.io/thatskiff33/nz-legislation-mcp` and signs it with
+       cosign (keyless). It takes the two digests from the build jobs' outputs, which a later job
+       cannot change, and stops before tagging unless both are set and the digest files the builds
+       uploaded name exactly those two (#145). The digests are printed in the job summaries.
+4. `publish-release` runs once npm, the bundle, the signatures and the container have all
+   succeeded. It checks the three signature and provenance files against the `sign` job's
+   outputs, attaches them to the draft, and then publishes it. They are attached first because a
+   published release is immutable. It does not use the `release` environment itself.
 5. After npm has the new version, publish to the MCP Registry by hand (see below).
 
 The Claude Code plugin is served straight from this repository, so it updates when `main`
@@ -105,9 +121,41 @@ confirmed on the next release.
   would produce (#37). Install the 1.0.1 bundle in Claude Desktop by hand (#11) to confirm it
   end to end; no result is recorded yet.
 
+## Outbound traffic in a release
+
+Every job in `release.yml` and `container.yml` starts with harden-runner in block mode (#153): it
+refuses outbound traffic to any host not on that job's own list (`allowed-endpoints` in the
+workflow; the reviewed lists are in `test/harden-runner.test.ts`). The lists were built from the
+hosts the 1.1.0 release run (20 December 2026), earlier release runs and pull request runs of the
+container scan recorded in audit mode. Two parts are inferred from #168's source and review
+instead, not proved by a log, and 1.1.1 is their first run: the `sign` job's list (GitHub's
+release downloads for cosign; Sigstore's TUF, Fulcio, Rekor and timestamp hosts; GitHub's
+attestation API), and `uploads.github.com` in `publish-release`, which attaches the signature
+files. A refused host is logged as `domain not allowed: <host>` in harden-runner's post step. The
+job fails only if the step that needed the host fails. harden-runner always allows GitHub's own
+hosts, and it fails open (the job runs with no restriction) if StepSecurity reports it
+unavailable, its agent fails its checksum, or a listed host cannot be resolved when it starts (see
+`docs/threat-model.md`, residual risks).
+
+The first release after #153 merged is the first under block mode. The release jobs only run in a
+release, so their lists could not be tested on a pull request (only container.yml's `scan` job,
+which runs the same build and scan steps, was). Before approving that release run:
+
+1. Check that the `container-scan` jobs, which run before the approval, passed, and that their
+   harden-runner post steps show no `domain not allowed` line, and that the agent did not revert:
+   the post step must not contain `Error resolving allowed domain`, and must contain
+   `Allowed domains:`. Also check `pack`, `bundle-build` and `release-please`.
+2. If any shows a refused host the job needed, do not approve. Reject the run, delete the draft
+   release, fix the list on `main`, and release again (the first case under "If a release fails
+   part-way").
+3. After approving, check the post step of each publishing job (`npm`, `bundle`, both `build`
+   jobs, `merge`, `sign`, `publish-release`) for `domain not allowed` lines, even if the job passed, and
+   that the agent did not revert: the post step must not contain `Error resolving allowed domain`,
+   and must contain `Allowed domains:`. Record the result on #153.
+
 ## If a release fails part-way
 
-The GitHub release stays a draft until npm, the bundle and the container are all out, so no
+The GitHub release stays a draft until npm, the bundle, the signatures and the container are all out, so no
 half-finished GitHub release is shown. npm, the bundle and the container wait for the bundle
 build and for `container-scan`, so a failed build, bundle or container scan stops everything
 before anything is published.
@@ -130,6 +178,9 @@ do. So check the draft's assets before publishing it: after that, a wrong asset 
 version. v1.0.1 and v1.0.2 were published before the setting and are not immutable (read 20
 December 2026).
 
+A run that reached `sign` leaves its signatures in Sigstore's log and its attestation in
+GitHub's store, even if the draft is deleted; a re-run adds another.
+
 The publishing jobs do not all start together (the container `merge` job waits for both builds,
 then on the `release` environment in its turn), so a cancelled run may have published some jobs
 already. Use the second case below if npm published, even if another job failed or was
@@ -151,23 +202,81 @@ release, so that every later job is skipped, but this has not been tested.
     `--cleanup-tag`), fix the problem on `main`, and release again. The next release pull
     request is for the next version; the failed version number is skipped.
 - **npm published, but a later job failed or was cancelled:** npm versions cannot be reused.
-  Re-run the failed jobs from the workflow run; the bundle upload replaces any partly uploaded assets.
+  Re-run the failed jobs from the workflow run; the bundle and signature uploads replace any
+  partly uploaded assets. The signatures can only be made by the release workflow on `main`, so
+  re-run `sign` rather than signing by hand.
   - If a re-run is not possible, download the `npm-tarball` and `desktop-bundle` artifacts from
     the run.
   - Check each file against the SHA-256 printed in the `pack` and `bundle-build` job summaries.
   - Write `SHA256SUMS` for the two files, attach the bundle and `SHA256SUMS` to the draft, then
-    publish it (`gh release edit <tag> --draft=false`).
+    publish it (`gh release edit <tag> --draft=false`). If `sign` did not finish, that release
+    has no signature or provenance files; say so in its release notes. If it did, use the
+    `SHA256SUMS` the bundle job attached if it is on the draft; otherwise write it exactly as the
+    job does, tarball line first, after setting the three variables from the `pack` and
+    `bundle-build` job summaries:
+
+    ```sh
+    tarball_name=...   # the tarball's file name, from the pack job summary
+    tarball_sha=...    # its SHA-256, from the pack job summary
+    bundle_sha=...     # the bundle's SHA-256, from the bundle-build job summary
+    printf '%s  %s\n' "$tarball_sha" "$tarball_name" "$bundle_sha" nz-legislation-mcp.mcpb > SHA256SUMS
+    ```
+
+    Download `release-signatures`, check each file against the SHA-256 in the sign job's
+    summary, then run the README's `cosign verify-blob` for both files and
+    `gh attestation verify … --bundle nz-legislation-mcp.intoto.jsonl`. Attach the three files
+    only if every check passes; otherwise publish without them and say so in the release notes.
 - **A container build failed, or the merge was cancelled:** the image built by any finished leg
   is already in the registry by digest, but untagged and unsigned, so nothing points users at it.
-  Re-run the failed jobs (each leg replaces its digest record; the merge checks there are exactly
-  two). If the release is abandoned, delete the untagged versions from the package's page on
-  GitHub.
+  Re-run the failed jobs (each leg replaces its digest record). The merge signs only the digests
+  in the build jobs' outputs and checks the records against them. GitHub's documentation does not
+  say how a re-run leg's output combines with the output the other leg kept from the earlier
+  attempt, so after a re-run of one leg the merge may stop with `No amd64 digest from build` (or
+  arm64), or with `The digest files do not match the build jobs' outputs`, before it tags
+  anything. If it does, re-running single jobs will not help: each re-run is a new attempt, and the
+  job not re-run keeps its output from the attempt before. Treat that version as having no image
+  (as for 1.0.2): delete the untagged versions, fix on `main` and release again. With
+  `fail-fast`, a leg still running when the other fails is cancelled, so "Re-run failed jobs" then
+  re-runs both legs in one attempt. The problem arises only when one leg had already finished. If
+  the release is abandoned, delete the untagged versions
+  from the package's page on GitHub.
   - The scan inside a container build can still fail after `container-scan` passed in the same
     run, for example on a finding added to Trivy's vulnerability database during the wait (the
     publishing scan downloads the database again after the wait). npm and the bundle may then
     already be out (the second case above). A re-run repeats the scan. If the finding is real,
     that version has no image, as happened to 1.0.2 on 10 November 2026 UTC (11 November NZ
     time; #99): fix it on `main` and release again.
+- **A job failed because a host was refused (block mode, see "Outbound traffic in a release"):**
+  the job's harden-runner post step shows `domain not allowed: <host>`. Read which step failed
+  and whether that host is one it should use. If it is not, treat the run as a possible
+  compromise: do not re-run it, and look into it before releasing again.
+  - A re-run uses the run's commit (GitHub's documentation, read 20 December 2026), so we expect
+    it to run the workflows as they were at that commit, with the same lists (not yet tested). A
+    list fixed on `main` does not reach a re-run. Re-run only if the refusal looks transient (for
+    example a Docker Hub download sent to a blob host that is not listed; a later attempt may be
+    sent to a listed one).
+  - Otherwise fix the list on `main` (it changes `.github/`, so it needs the owner's approving
+    review), then follow the case above that matches what was published. If nothing was
+    published, delete the draft release and release again. If npm published, finish the bundle
+    and the GitHub release by hand as in the second case. If the container did not publish, that
+    version has no image (as in the last case), or has untagged and unsigned digests: delete
+    those from the package's page and release again with the fix.
+  - If `merge` failed after "Create the multi-architecture image" (for example at "Sign the
+    image"), the version tag and `latest` already point to an image with no signature. Re-run the
+    failed jobs if the refusal looks transient: the merge signs the image it tags. Otherwise,
+    the owner points `latest` back to the previous release's signed digest, deletes the new
+    version from the package's page, and releases again with the fix. Until then the scheduled
+    signature check fails. The command, to confirm before use:
+
+    ```sh
+    prev=sha256:REPLACE_WITH_PREVIOUS_RELEASE_INDEX_DIGEST  # set first
+    [[ "$prev" =~ ^sha256:[0-9a-f]{64}$ ]] && docker buildx imagetools create \
+      -t ghcr.io/thatskiff33/nz-legislation-mcp:latest "ghcr.io/thatskiff33/nz-legislation-mcp@${prev}"
+    ```
+
+  - release-please has already made the tag and the draft release. Keep the tag. The draft is
+    not yet immutable, so it can still be deleted or have files attached; once published,
+    its assets and tag cannot change.
 
 ## One-time setup (before the first release)
 

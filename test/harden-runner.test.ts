@@ -1,7 +1,7 @@
-// Outbound traffic from CI (issue #133): every job starts with harden-runner, and every job outside
-// the release workflows blocks outbound traffic except to its own reviewed list of hosts. The
-// release workflows stay in audit mode until #153. Workflow files are read as text, with the
-// strict parser of ./workflow.ts, which throws on any job, key or step it cannot place.
+// Outbound traffic from CI (issues #133 and #153): every job starts with harden-runner, and every
+// job blocks outbound traffic except to its own reviewed list of hosts. Workflow files are read as
+// text, with the strict parser of ./workflow.ts, which throws on any job, key or step it cannot
+// place.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -13,32 +13,55 @@ const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
 const HARDEN_RUNNER =
   "uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0";
 
-/** The workflows that stay in audit mode until #153, and their jobs. */
-const AUDIT_UNTIL_153: Readonly<Record<string, readonly string[]>> = {
-  "container.yml": ["scan", "build", "merge"],
-  "release.yml": [
-    "release-please",
-    "sync-release-pr",
-    "pack",
-    "bundle-build",
-    "container-scan",
-    "npm",
-    "bundle",
-    "publish-release",
-  ],
-};
-
 /** A job of release.yml that calls a workflow of this repository instead of running steps. */
 const CALLS = { file: "release.yml", job: "container", uses: "./.github/workflows/container.yml" };
 
 const NPM = ["github.com:443", "registry.npmjs.org:443"];
 
+/** Docker Hub: the registry, its token service, and the two blob hosts runs have been sent to. */
+const DOCKER_HUB = [
+  "auth.docker.io:443",
+  "docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443",
+  "production.cloudfront.docker.com:443",
+  "registry-1.docker.io:443",
+];
+
+/** Building the image and scanning it with Trivy (container.yml scan, release.yml container-scan). */
+const IMAGE_SCAN = [
+  "api.github.com:443",
+  "check.trivy.dev:443",
+  "gcr.io:443",
+  "github.com:443",
+  "mirror.gcr.io:443",
+  "registry.npmjs.org:443",
+  "release-assets.githubusercontent.com:443",
+  ...DOCKER_HUB,
+].sort();
+
 /**
- * Each job's allow-list, as reviewed (#133; the evidence for each host is in the pull request).
- * A host added to a workflow must be added here too, so that review sees it.
+ * Each job's allow-list, as reviewed (#133 and #153; the evidence for each host is in the pull
+ * requests). A host added to a workflow must be added here too, so that review sees it.
  */
 const ALLOWED: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
   "ci.yml": { check: NPM, audit: NPM, bundle: NPM, "publish-dry-run": NPM },
+  "container.yml": {
+    scan: IMAGE_SCAN,
+    build: [...IMAGE_SCAN, "ghcr.io:443"].sort(),
+    merge: [
+      ...DOCKER_HUB,
+      "api.github.com:443",
+      "fulcio.sigstore.dev:443",
+      "ghcr.io:443",
+      "github.com:443",
+      "pkg-containers.githubusercontent.com:443",
+      // cosign-installer's public key download, with cosign-release pinned (#145).
+      "raw.githubusercontent.com:443",
+      "rekor.sigstore.dev:443",
+      "release-assets.githubusercontent.com:443",
+      "timestamp.sigstore.dev:443",
+      "tuf-repo-cdn.sigstore.dev:443",
+    ].sort(),
+  },
   "codeql.yml": {
     analyse: [
       "api.github.com:443",
@@ -54,6 +77,26 @@ const ALLOWED: Readonly<Record<string, Readonly<Record<string, readonly string[]
       "api.securityscorecards.dev:443",
       "github.com:443",
     ],
+  },
+  "release.yml": {
+    "release-please": ["api.github.com:443"],
+    "sync-release-pr": ["api.github.com:443", "github.com:443"],
+    pack: ["api.github.com:443", ...NPM],
+    "bundle-build": ["api.github.com:443", ...NPM],
+    "container-scan": IMAGE_SCAN,
+    npm: ["fulcio.sigstore.dev:443", "registry.npmjs.org:443", "rekor.sigstore.dev:443"],
+    bundle: ["api.github.com:443", "uploads.github.com:443"],
+    // Inferred from #168's source and review; 1.1.1 is the first release to run them.
+    sign: [
+      "api.github.com:443",
+      "fulcio.sigstore.dev:443",
+      "github.com:443",
+      "rekor.sigstore.dev:443",
+      "release-assets.githubusercontent.com:443",
+      "timestamp.sigstore.dev:443",
+      "tuf-repo-cdn.sigstore.dev:443",
+    ],
+    "publish-release": ["api.github.com:443", "uploads.github.com:443"],
   },
   "scheduled-security.yml": {
     audit: NPM,
@@ -129,10 +172,8 @@ describe("harden-runner in every workflow", () => {
   );
   const all = files.map((file) => ({ file, jobs: jobs(read(`.github/workflows/${file}`)) }));
 
-  it("covers every workflow: each is either in block mode or listed for #153", () => {
-    expect([...files].sort()).toEqual(
-      [...Object.keys(ALLOWED), ...Object.keys(AUDIT_UNTIL_153)].sort(),
-    );
+  it("covers every workflow", () => {
+    expect([...files].sort()).toEqual(Object.keys(ALLOWED).sort());
   });
 
   it("starts every job with harden-runner, except the one that calls container.yml", () => {
@@ -148,10 +189,13 @@ describe("harden-runner in every workflow", () => {
     }
   });
 
-  it("blocks outbound traffic in every job outside the release workflows, to its own list", () => {
+  it("blocks outbound traffic in every job, to its own list", () => {
     for (const [file, expected] of Object.entries(ALLOWED)) {
-      const found =
-        all.find((workflow) => workflow.file === file)?.jobs ?? new Map<string, string>();
+      const found = new Map(
+        [...(all.find((workflow) => workflow.file === file)?.jobs ?? [])].filter(
+          ([id]) => !(file === CALLS.file && id === CALLS.job),
+        ),
+      );
       expect([...found.keys()], file).toEqual(Object.keys(expected));
       for (const [id, job] of found) {
         const egress = egressOf(job);
@@ -190,18 +234,6 @@ describe("harden-runner in every workflow", () => {
     }
     // One list per job in block mode, so none is read only by the parser.
     expect(lists).toBe(Object.values(ALLOWED).flatMap((byJob) => Object.keys(byJob)).length);
-  });
-
-  it("keeps the release workflows in audit mode until #153", () => {
-    for (const [file, expected] of Object.entries(AUDIT_UNTIL_153)) {
-      const found =
-        all.find((workflow) => workflow.file === file)?.jobs ?? new Map<string, string>();
-      const stepped = [...found.keys()].filter((id) => !(file === CALLS.file && id === CALLS.job));
-      expect(stepped, file).toEqual(expected);
-      for (const id of stepped) {
-        expect(egressOf(found.get(id) ?? ""), `${file} ${id}`).toEqual({ policy: "audit" });
-      }
-    }
   });
 });
 
