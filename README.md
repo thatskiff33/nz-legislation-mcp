@@ -114,7 +114,7 @@ release, download the file from that release and open it in the same way.
     <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/clock.svg" width="40" height="40" align="left" alt=""><strong>Kept in memory only.</strong><br>Results for up to 24 hours, text for up to 7 days. Never written to disk. <a href="#caching">Refresh, change or turn off</a>.</td>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/approval.svg" width="40" height="40" align="left" alt=""><strong>Releases need the owner's approval.</strong><br>Since 19 December 2026, nothing is published until the owner approves it on GitHub. Newer releases (expected from 1.1.1) also sign the Claude Desktop bundle; a release without <code>.sigstore.json</code> files has a checksum only. <a href="#security-details">Security details</a>.</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/approval.svg" width="40" height="40" align="left" alt=""><strong>Releases need the owner's approval.</strong><br>Since 19 December 2026, nothing is published until the owner approves it on GitHub. Newer releases (from 1.1.1) also sign the Claude Desktop bundle; a release without <code>.sigstore.json</code> files has a checksum only. <a href="#security-details">Security details</a>.</td>
   </tr>
 </table>
 
@@ -448,7 +448,7 @@ digest.
 
 ### Bundle verification
 
-Releases made after [#164](https://github.com/thatskiff33/nz-legislation-mcp/issues/164) (expected to start at 1.1.1) have these files next to
+Releases made after [#164](https://github.com/thatskiff33/nz-legislation-mcp/issues/164) (from 1.1.1) have these files next to
 `nz-legislation-mcp.mcpb` and `SHA256SUMS`. Releases without them have a checksum only.
 
 - `nz-legislation-mcp.mcpb.sigstore.json` and `SHA256SUMS.sigstore.json`: Sigstore signatures,
@@ -535,7 +535,7 @@ for the owner's approval.
   run. npm uses trusted publishing with provenance, and the container image is signed, with build
   provenance (see [Image verification](#image-verification)). Releases made after
   [#164](https://github.com/thatskiff33/nz-legislation-mcp/issues/164)
-  (expected to start at 1.1.1) also sign the Claude Desktop bundle and `SHA256SUMS` with Sigstore
+  (from 1.1.1) also sign the Claude Desktop bundle and `SHA256SUMS` with Sigstore
   (keyless), with SLSA build provenance (see [Bundle verification](#bundle-verification)).
   Releases without those files have a checksum only: the bundle's SHA-256 is listed in
   `SHA256SUMS` on the release. See [PUBLISHING.md](PUBLISHING.md)
