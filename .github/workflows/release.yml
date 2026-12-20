@@ -426,9 +426,11 @@ jobs:
   # Sign the Claude Desktop bundle and SHA256SUMS with Sigstore, keyless, as this workflow on main,
   # and attest their SLSA build provenance (#164). It checks both files against the job outputs
   # first and writes SHA256SUMS exactly as the bundle job does, so it signs the same bytes that job
-  # attaches. It waits on the "release" environment with the other publishing jobs (one approval
-  # covers them all), because a signature goes into Sigstore's public transparency log and the
-  # attestation into GitHub's, and neither can be taken back. It cannot write to the release: it
+  # attaches. It waits on the "release" environment with the other publishing jobs, because a
+  # signature goes into Sigstore's public transparency log and the attestation into GitHub's, and
+  # neither can be taken back. The first approval covers npm, bundle, sign and the two container
+  # build jobs, which reach the gate together. The container merge job reaches the gate later and
+  # needs a second approval (PUBLISHING.md, "Two approvals"). It cannot write to the release: it
   # hands the signature and provenance files to publish-release as an artifact, with their SHA-256
   # as job outputs, and publish-release attaches them while the release is still a draft.
   sign:
