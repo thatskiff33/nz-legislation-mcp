@@ -194,7 +194,13 @@ describe("listen", () => {
   });
 
   it("aborts the request signal when the client disconnects", async () => {
+    // The client goes only once the handler has its request. A short real timer instead could run
+    // out before the request arrived on a busy machine, and the handler would then see no disconnect.
     let aborted: Promise<boolean> = Promise.resolve(false);
+    let received!: () => void;
+    const arrived = new Promise<void>((resolve) => {
+      received = resolve;
+    });
     server = await listen(
       (request) => {
         aborted = new Promise((resolve) => {
@@ -202,13 +208,14 @@ describe("listen", () => {
             resolve(true);
           });
         });
+        received();
         return new Promise(() => undefined); // never answers
       },
       { host: "127.0.0.1", port: 0, logger: silentLogger },
     );
     const controller = new AbortController();
     const pending = fetch(`${base()}/slow`, { signal: controller.signal }).catch(() => undefined);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await arrived;
     controller.abort();
     await pending;
     expect(await aborted).toBe(true);
