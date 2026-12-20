@@ -36,17 +36,29 @@ leaves GitHub. The merge does make the Git tag public and moves the Claude Code 
      the Claude Desktop bundle from it with the standard `zip` command: no third-party tool runs
      in a release. It cannot change what npm publishes: tampering with the tarball artifact fails
      the checksum check and stops the release.
-   - The publishing jobs use the `release` environment: `npm` and `bundle` in `release.yml`,
-     and in `container.yml` the two `build` jobs (one for each architecture) and `merge`. Each
+   - The publishing jobs use the `release` environment: `npm`, `bundle` and `sign` in
+     `release.yml`, and in `container.yml` the two `build` jobs (one for each architecture) and `merge`. Each
      waits there for the owner's approval and the 30-minute timer, and publishes nothing until
      both have passed (see "Approving the release run"). `merge` starts only when both builds
      have finished, so it reaches the gate after the others. Cancelling the workflow run, or
      rejecting the approval, while a job waits stops that job before it publishes. The npm and
      bundle jobs install nothing, run no project tooling, and verify every file against the
-     job-output checksums before using it:
+     job-output checksums before using it (the sign job verifies them too, and installs only
+     cosign):
      - npm: publishes the checked tarball with provenance, using trusted publishing (no npm
        token is stored).
      - Claude Desktop bundle: attached to the draft GitHub release with SHA-256 checksums.
+     - Signatures (#164): `sign` checks the bundle and the tarball against the job outputs and
+       writes `SHA256SUMS` exactly as the bundle job does. It installs cosign 3.1.6 from its
+       GitHub release (checked against a pinned SHA-256), signs the bundle and `SHA256SUMS` with
+       cosign (keyless, as `release.yml` on `main`), and checks each signature straight away.
+       It then attests their SLSA build provenance with `actions/attest`, which stores the
+       attestation in GitHub's attestation store. It is the only job with `attestations: write`,
+       and it cannot write to the release (`contents: read`): it hands
+       `nz-legislation-mcp.mcpb.sigstore.json`, `SHA256SUMS.sigstore.json` and
+       `nz-legislation-mcp.intoto.jsonl` to `publish-release` as an artifact, with their SHA-256
+       as job outputs. Signing writes to Sigstore's public transparency log and to GitHub's
+       attestation store, and neither can be undone, so it waits for the same approval.
      - Container: each architecture (`linux/amd64`, `linux/arm64`) is built from the release tag
        on its own native runner (inside BuildKit, without access to the publishing credentials),
        scanned, and pushed by digest with an SBOM and provenance. This is a second build and a
@@ -56,8 +68,10 @@ leaves GitHub. The merge does make the Git tag public and moves the Claude Code 
        cosign (keyless). It takes the two digests from the build jobs' outputs, which a later job
        cannot change, and stops before tagging unless both are set and the digest files the builds
        uploaded name exactly those two (#145). The digests are printed in the job summaries.
-4. `publish-release` publishes the draft GitHub release once npm, the bundle and the container
-   have all succeeded. It does not use the `release` environment itself.
+4. `publish-release` runs once npm, the bundle, the signatures and the container have all
+   succeeded. It checks the three signature and provenance files against the `sign` job's
+   outputs, attaches them to the draft, and then publishes it. They are attached first because a
+   published release is immutable. It does not use the `release` environment itself.
 5. After npm has the new version, publish to the MCP Registry by hand (see below).
 
 The Claude Code plugin is served straight from this repository, so it updates when `main`
@@ -109,7 +123,7 @@ confirmed on the next release.
 
 ## If a release fails part-way
 
-The GitHub release stays a draft until npm, the bundle and the container are all out, so no
+The GitHub release stays a draft until npm, the bundle, the signatures and the container are all out, so no
 half-finished GitHub release is shown. npm, the bundle and the container wait for the bundle
 build and for `container-scan`, so a failed build, bundle or container scan stops everything
 before anything is published.
@@ -132,6 +146,9 @@ do. So check the draft's assets before publishing it: after that, a wrong asset 
 version. v1.0.1 and v1.0.2 were published before the setting and are not immutable (read 20
 December 2026).
 
+A run that reached `sign` leaves its signatures in Sigstore's log and its attestation in
+GitHub's store, even if the draft is deleted; a re-run adds another.
+
 The publishing jobs do not all start together (the container `merge` job waits for both builds,
 then on the `release` environment in its turn), so a cancelled run may have published some jobs
 already. Use the second case below if npm published, even if another job failed or was
@@ -153,12 +170,30 @@ release, so that every later job is skipped, but this has not been tested.
     `--cleanup-tag`), fix the problem on `main`, and release again. The next release pull
     request is for the next version; the failed version number is skipped.
 - **npm published, but a later job failed or was cancelled:** npm versions cannot be reused.
-  Re-run the failed jobs from the workflow run; the bundle upload replaces any partly uploaded assets.
+  Re-run the failed jobs from the workflow run; the bundle and signature uploads replace any
+  partly uploaded assets. The signatures can only be made by the release workflow on `main`, so
+  re-run `sign` rather than signing by hand.
   - If a re-run is not possible, download the `npm-tarball` and `desktop-bundle` artifacts from
     the run.
   - Check each file against the SHA-256 printed in the `pack` and `bundle-build` job summaries.
   - Write `SHA256SUMS` for the two files, attach the bundle and `SHA256SUMS` to the draft, then
-    publish it (`gh release edit <tag> --draft=false`).
+    publish it (`gh release edit <tag> --draft=false`). If `sign` did not finish, that release
+    has no signature or provenance files; say so in its release notes. If it did, use the
+    `SHA256SUMS` the bundle job attached if it is on the draft; otherwise write it exactly as the
+    job does, tarball line first, after setting the three variables from the `pack` and
+    `bundle-build` job summaries:
+
+    ```sh
+    tarball_name=...   # the tarball's file name, from the pack job summary
+    tarball_sha=...    # its SHA-256, from the pack job summary
+    bundle_sha=...     # the bundle's SHA-256, from the bundle-build job summary
+    printf '%s  %s\n' "$tarball_sha" "$tarball_name" "$bundle_sha" nz-legislation-mcp.mcpb > SHA256SUMS
+    ```
+
+    Download `release-signatures`, check each file against the SHA-256 in the sign job's
+    summary, then run the README's `cosign verify-blob` for both files and
+    `gh attestation verify … --bundle nz-legislation-mcp.intoto.jsonl`. Attach the three files
+    only if every check passes; otherwise publish without them and say so in the release notes.
 - **A container build failed, or the merge was cancelled:** the image built by any finished leg
   is already in the registry by digest, but untagged and unsigned, so nothing points users at it.
   Re-run the failed jobs (each leg replaces its digest record). The merge signs only the digests

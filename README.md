@@ -114,7 +114,7 @@ release, download the file from that release and open it in the same way.
     <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/clock.svg" width="40" height="40" align="left" alt=""><strong>Kept in memory only.</strong><br>Results for up to 24 hours, text for up to 7 days. Never written to disk. <a href="#caching">Refresh, change or turn off</a>.</td>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/approval.svg" width="40" height="40" align="left" alt=""><strong>Releases need the owner's approval.</strong><br>Since 19 December 2026, nothing is published until the owner approves it on GitHub. The Claude Desktop bundle is not signed. <a href="#security-details">Security details</a>.</td>
+    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/approval.svg" width="40" height="40" align="left" alt=""><strong>Releases need the owner's approval.</strong><br>Since 19 December 2026, nothing is published until the owner approves it on GitHub. Newer releases (expected from 1.1.1) also sign the Claude Desktop bundle; a release without <code>.sigstore.json</code> files has a checksum only. <a href="#security-details">Security details</a>.</td>
   </tr>
 </table>
 
@@ -446,6 +446,52 @@ digest.
 
 </details>
 
+### Bundle verification
+
+Releases made after [#164](https://github.com/thatskiff33/nz-legislation-mcp/issues/164) (expected to start at 1.1.1) have these files next to
+`nz-legislation-mcp.mcpb` and `SHA256SUMS`. Releases without them have a checksum only.
+
+- `nz-legislation-mcp.mcpb.sigstore.json` and `SHA256SUMS.sigstore.json`: Sigstore signatures,
+  made by this repository's release workflow (`release.yml`) running on `main`.
+- `nz-legislation-mcp.intoto.jsonl`: SLSA build provenance for both files, signed the same way.
+  The same attestation is also in GitHub's attestation store for this repository.
+
+Check either one before you install the bundle. A check that fails means the file is not the one
+the release workflow built: do not install it.
+
+<details>
+<summary>Show detail: Bundle verification</summary>
+
+Change each `v1.1.1` to the release you downloaded. With cosign 3.1.6 or later:
+
+```sh
+gh release download v1.1.1 --repo thatskiff33/nz-legislation-mcp \
+  --dir nz-legislation-mcp-v1.1.1 \
+  --pattern 'nz-legislation-mcp.mcpb*' --pattern 'SHA256SUMS*' --pattern '*.intoto.jsonl'
+cd nz-legislation-mcp-v1.1.1
+cosign verify-blob nz-legislation-mcp.mcpb \
+  --bundle nz-legislation-mcp.mcpb.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/thatskiff33/nz-legislation-mcp/.github/workflows/release.yml@refs/heads/main
+```
+
+Or, with the GitHub CLI, check the build provenance (from GitHub's attestation store, or from the
+attached file by adding `--bundle nz-legislation-mcp.intoto.jsonl`):
+
+```sh
+gh attestation verify nz-legislation-mcp.mcpb --repo thatskiff33/nz-legislation-mcp \
+  --signer-workflow thatskiff33/nz-legislation-mcp/.github/workflows/release.yml \
+  --source-ref refs/heads/main
+```
+
+`SHA256SUMS.sigstore.json` signs the checksum list the same way (`cosign verify-blob SHA256SUMS
+--bundle SHA256SUMS.sigstore.json` with the same two flags). The identity is `release.yml` on
+`main`, because the release workflow runs when the release pull request is merged to `main`, not
+on the tag. A release without these files has no signature: check it against `SHA256SUMS` only
+(`sha256sum --check --ignore-missing SHA256SUMS`).
+
+</details>
+
 ### Tested clients
 
 Checked by hand with version 1.0.1 on 7 and 8 November 2026
@@ -487,9 +533,13 @@ for the owner's approval.
   discovery metadata and public signing keys).
 - Releases: since 19 December 2026, publishing waits for the owner's approval of each release
   run. npm uses trusted publishing with provenance, and the container image is signed, with build
-  provenance (see [Image verification](#image-verification)). The Claude Desktop
-  bundle is not signed; its SHA-256 is listed in `SHA256SUMS` on the release. See [PUBLISHING.md](PUBLISHING.md) and
-  [docs/threat-model.md](docs/threat-model.md).
+  provenance (see [Image verification](#image-verification)). Releases made after
+  [#164](https://github.com/thatskiff33/nz-legislation-mcp/issues/164)
+  (expected to start at 1.1.1) also sign the Claude Desktop bundle and `SHA256SUMS` with Sigstore
+  (keyless), with SLSA build provenance (see [Bundle verification](#bundle-verification)).
+  Releases without those files have a checksum only: the bundle's SHA-256 is listed in
+  `SHA256SUMS` on the release. See [PUBLISHING.md](PUBLISHING.md)
+  and [docs/threat-model.md](docs/threat-model.md).
 - Verify your install: [docs/verify.md](docs/verify.md) shows how to check the npm package's
   signatures and provenance, the container image's signature, and the bundle against
   `SHA256SUMS`, with the results for 1.1.0.

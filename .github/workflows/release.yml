@@ -360,6 +360,110 @@ jobs:
           TAG: ${{ needs.release-please.outputs.tag }}
         run: gh release upload "$TAG" assets/nz-legislation-mcp.mcpb assets/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
 
+  # Sign the Claude Desktop bundle and SHA256SUMS with Sigstore, keyless, as this workflow on main,
+  # and attest their SLSA build provenance (#164). It checks both files against the job outputs
+  # first and writes SHA256SUMS exactly as the bundle job does, so it signs the same bytes that job
+  # attaches. It waits on the "release" environment with the other publishing jobs (one approval
+  # covers them all), because a signature goes into Sigstore's public transparency log and the
+  # attestation into GitHub's, and neither can be taken back. It cannot write to the release: it
+  # hands the signature and provenance files to publish-release as an artifact, with their SHA-256
+  # as job outputs, and publish-release attaches them while the release is still a draft.
+  sign:
+    needs: [release-please, pack, bundle-build, container-scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      mcpb_sigstore_sha256: ${{ steps.signatures.outputs.mcpb_sigstore_sha256 }}
+      sums_sigstore_sha256: ${{ steps.signatures.outputs.sums_sigstore_sha256 }}
+      intoto_sha256: ${{ steps.signatures.outputs.intoto_sha256 }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-tarball
+          path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-bundle
+          path: assets
+      - name: Verify both artefacts and write SHA256SUMS
+        env:
+          TARBALL: ${{ needs.pack.outputs.tarball }}
+          NPM_SHA256: ${{ needs.pack.outputs.sha256 }}
+          BUNDLE_SHA256: ${{ needs.bundle-build.outputs.sha256 }}
+        run: |
+          # Each hash must be exactly one SHA-256, so a job output cannot add lines to SHA256SUMS.
+          for sha in "$NPM_SHA256" "$BUNDLE_SHA256"; do
+            [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "Not a SHA-256: $sha" >&2; exit 1; }
+          done
+          cd assets
+          printf '%s  %s\n' "$NPM_SHA256" "$TARBALL" "$BUNDLE_SHA256" "nz-legislation-mcp.mcpb" > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+      # From cosign's GitHub release, checked against a pinned SHA-256, as scheduled-security.yml
+      # installs it. 3.1.6 was released on 25 November 2026 (3.1.7, of 17 December 2026, is under
+      # the 14-day minimum release age).
+      - name: Install cosign (pinned, checksum verified)
+        env:
+          COSIGN_VERSION: "3.1.6"
+          COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "$COSIGN_SHA256  $RUNNER_TEMP/cosign" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/cosign-bin"
+          install -m 0755 "$RUNNER_TEMP/cosign" "$RUNNER_TEMP/cosign-bin/cosign"
+          echo "$RUNNER_TEMP/cosign-bin" >> "$GITHUB_PATH"
+      # Each signature is a Sigstore bundle (certificate, signature and transparency log entry),
+      # checked straight away against this workflow's identity: once the release is published, a
+      # bad file can no longer be replaced.
+      - name: Sign the bundle and SHA256SUMS
+        env:
+          CERT_ISSUER: https://token.actions.githubusercontent.com
+          CERT_IDENTITY: https://github.com/thatskiff33/nz-legislation-mcp/.github/workflows/release.yml@refs/heads/main
+        run: |
+          cd assets
+          for file in nz-legislation-mcp.mcpb SHA256SUMS; do
+            cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"
+            cosign verify-blob --bundle "$file.sigstore.json" --certificate-oidc-issuer "$CERT_ISSUER" --certificate-identity "$CERT_IDENTITY" "$file"
+          done
+      # SLSA build provenance for both files, in one attestation, stored in GitHub's attestation
+      # store (so `gh attestation verify` finds it) and written to a file to attach as well.
+      - id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            assets/nz-legislation-mcp.mcpb
+            assets/SHA256SUMS
+      # The attestation file holds one Sigstore bundle on one line: JSON Lines, the form
+      # `gh attestation download` writes, under the in-toto bundle name OpenSSF Scorecard counts.
+      - id: signatures
+        env:
+          PROVENANCE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          mkdir -p signatures
+          mv assets/nz-legislation-mcp.mcpb.sigstore.json assets/SHA256SUMS.sigstore.json signatures/
+          cp -- "$PROVENANCE" signatures/nz-legislation-mcp.intoto.jsonl
+          cd signatures
+          {
+            echo "mcpb_sigstore_sha256=$(sha256sum -- nz-legislation-mcp.mcpb.sigstore.json | cut -d' ' -f1)"
+            echo "sums_sigstore_sha256=$(sha256sum -- SHA256SUMS.sigstore.json | cut -d' ' -f1)"
+            echo "intoto_sha256=$(sha256sum -- nz-legislation-mcp.intoto.jsonl | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+          sha256sum -- * >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-signatures
+          path: signatures/
+          if-no-files-found: error
+          retention-days: 7
+
   # Container image on GHCR (scanned, signed, with SBOM and provenance). Its publish job carries
   # the same "release" environment gate. Like npm, it waits for bundle-build and container-scan.
   container:
@@ -373,10 +477,12 @@ jobs:
     with:
       tag: ${{ needs.release-please.outputs.tag }}
 
-  # Publish the draft GitHub release only once npm, the bundle and the container are all out, so
-  # a failed or cancelled release never shows up as an empty public release.
+  # Publish the draft GitHub release only once npm, the bundle, the signatures and the container
+  # are all out, so a failed or cancelled release never shows up as an empty public release. The
+  # signature and provenance files are attached first, while the release is a draft: a published
+  # release is immutable, and its assets can no longer change.
   publish-release:
-    needs: [release-please, npm, bundle, container]
+    needs: [release-please, npm, bundle, sign, container]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -385,6 +491,30 @@ jobs:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-signatures
+          path: signatures
+      - name: Verify the signature and provenance files against the sign job's checksums
+        env:
+          MCPB_SIGSTORE_SHA256: ${{ needs.sign.outputs.mcpb_sigstore_sha256 }}
+          SUMS_SIGSTORE_SHA256: ${{ needs.sign.outputs.sums_sigstore_sha256 }}
+          INTOTO_SHA256: ${{ needs.sign.outputs.intoto_sha256 }}
+        run: |
+          # Each hash must be exactly one SHA-256, so a job output cannot add lines to the list.
+          for sha in "$MCPB_SIGSTORE_SHA256" "$SUMS_SIGSTORE_SHA256" "$INTOTO_SHA256"; do
+            [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "Not a SHA-256: $sha" >&2; exit 1; }
+          done
+          cd signatures
+          printf '%s  %s\n' "$MCPB_SIGSTORE_SHA256" "nz-legislation-mcp.mcpb.sigstore.json" "$SUMS_SIGSTORE_SHA256" "SHA256SUMS.sigstore.json" "$INTOTO_SHA256" "nz-legislation-mcp.intoto.jsonl" > "$RUNNER_TEMP/signatures.sha256"
+          sha256sum --check --strict "$RUNNER_TEMP/signatures.sha256"
+      # --clobber: a re-run of this job can replace files uploaded by an earlier attempt (the
+      # release is still a draft, and the files were just verified).
+      - name: Attach the signature and provenance files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: gh release upload "$TAG" signatures/nz-legislation-mcp.mcpb.sigstore.json signatures/SHA256SUMS.sigstore.json signatures/nz-legislation-mcp.intoto.jsonl --clobber --repo "$GITHUB_REPOSITORY"
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
