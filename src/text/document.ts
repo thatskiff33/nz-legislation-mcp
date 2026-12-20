@@ -128,7 +128,7 @@ export interface DefinitionsResult {
 }
 
 /** One entry of a list of defined terms (`<ird.aids><term.list><term href>`), as written. */
-export interface TermLink {
+interface TermLink {
   readonly term: string;
   /** The `href`, as the XML gives it: the ID of the element where the term is defined. */
   readonly href: string | null;
@@ -613,8 +613,7 @@ async function readDocument(
   /** Definitions mode: the definition paragraphs of this Act now open, innermost last. */
   const openParas: { readonly depth: number; readonly id: string | null }[] = [];
   /** A `<term>` of a list of defined terms being read, in the captured element. */
-  let termCollect: { depth: number; raw: string; href: string | null; into: Capture } | null =
-    null;
+  let termCollect: { depth: number; raw: string; href: string | null; into: Capture } | null = null;
   /** What is being rendered: a provision, or (in definitions mode) a definition paragraph. */
   const rendering = (): { readonly depth: number; readonly writer: Writer } | null =>
     capture ?? definition;

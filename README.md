@@ -306,6 +306,16 @@ relation to land, interest in land, and similar terms": these match only as the 
 and are named in a note instead. See [docs/api-notes.md](docs/api-notes.md) for what was
 checked.
 
+Lists of defined terms: `get_provision_text` with `include_defined_terms: true` also returns, on
+the first page, the list of defined terms that the official XML attaches to the provision (the
+website's "Defined in this Act"). Each term carries `definition_id`, the paragraph that holds its
+definition (as `get_definition` gives it), and `provision_id`, the provision that holds it. Both
+are null where the link does not lead to a definition in that version, and `definition_id` is
+also null for a term defined in the body of a provision. The list is an interpretation aid as
+published and may be incomplete: a term not listed can still be defined. Such lists are found
+almost only in the Income Tax Act 2007. The first call that needs them on a version reads its
+definitions once, as `get_definition` does, and the two tools share that read.
+
 </details>
 
 <details>

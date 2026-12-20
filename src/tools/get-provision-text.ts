@@ -5,14 +5,21 @@
 import { z } from "zod";
 import { cacheLifetimes, FetchTracker, MemoryCache, nextMark } from "../api/cache.js";
 import { ApiError } from "../api/errors.js";
-import { readLegislation, type ReadResult } from "../text/document.js";
+import {
+  MAX_TERM_LINKS,
+  readLegislation,
+  type ReadResult,
+  type TermLinks,
+} from "../text/document.js";
 import { pageBounds } from "../text/slice.js";
+import { definitionTargets } from "./get-definition.js";
 import {
   cacheNotes,
   cleanText,
   defineTool,
   permalink,
   PermalinkSchema,
+  provisionIdOf,
   READ_ONLY_API_TOOL,
   ToolInputError,
   type ToolDeps,
@@ -49,15 +56,20 @@ const TEXT_CACHE_MAX_ENTRIES = 50;
 export const TEXT_CACHE_MAX_CHARS = 32_000_000;
 
 /**
- * Approximate size of a cached rendering: its text and title, plus a little per match. A
- * version's definitions (get_definition) carry their own `weight`.
+ * Approximate size of a cached rendering: its text and title, plus a little per match and per
+ * listed defined term. A version's definitions (get_definition) carry their own `weight`.
  */
 function renderedWeight(value: unknown): number {
   const { weight } = value as { readonly weight?: unknown };
   if (typeof weight === "number") return weight;
   const rendered = value as Rendered;
+  // A value stored from elsewhere (a test) may have no terms.
+  const { terms } = value as { readonly terms?: TermLinks };
+  const links = (terms?.links ?? []).reduce((sum, link) => sum + link.term.length + 32, 0);
   // Only renderings with text are cached; String() keeps this branch-free for a null.
-  return String(rendered.text).length + rendered.title.length + rendered.matches.length * 256;
+  return (
+    String(rendered.text).length + rendered.title.length + rendered.matches.length * 256 + links
+  );
 }
 
 /** The rendered-text cache, bounded by entry count and by total size. */
@@ -73,6 +85,8 @@ interface Rendered {
   readonly matches: ReadResult["matches"];
   readonly found: ReadResult["found"];
   readonly text: ReadResult["text"];
+  /** Collected with every rendering, so the cache key does not depend on include_defined_terms. */
+  readonly terms: ReadResult["terms"];
   readonly outline: ReadResult["outline"];
   readonly incomplete: ReadResult["incomplete"];
 }
@@ -165,6 +179,58 @@ function nonNull<T>(value: T | null): T[] {
 const MAX_MAX_CHARS = 50_000;
 
 /**
+ * The note on every result that carries defined_terms (owner decision on #182, 20 and 21 December
+ * 2026).
+ *
+ * @internal Exported for tests.
+ */
+export const DEFINED_TERMS_NOTE =
+  'defined_terms is the list of defined terms that the official XML attaches to this provision (the website shows it as "Defined in this Act"). The list is an interpretation aid as published, it may be incomplete, and a term not listed can still be defined. definition_id is the definition paragraph and provision_id the provision that holds the definition; both are null where the link in the list does not lead to a definition in this version, and definition_id is also null where the term is defined in the body of a provision, not in a definition paragraph. Use get_definition to read a definition.';
+
+/** The note when the XML gives no list for the provision. */
+const NO_LIST_NOTE = "The official XML gives no list of defined terms for this provision.";
+
+/** The terms of a rendering, with where each is defined, for defined_terms. */
+async function definedTerms(
+  terms: TermLinks,
+  deps: ToolDeps,
+  versionId: string,
+  refresh: boolean,
+  signal: AbortSignal,
+  tracker: FetchTracker,
+): Promise<{ readonly list: z.output<typeof DefinedTermSchema>[]; readonly notes: string[] }> {
+  const notes = [DEFINED_TERMS_NOTE];
+  if (terms.links.length === 0) return { list: [], notes: [...notes, NO_LIST_NOTE] };
+  // Only links with an ID are looked up, and only when there is a list: no download otherwise.
+  const { targets, incomplete } = await definitionTargets(
+    deps,
+    versionId,
+    refresh,
+    signal,
+    tracker,
+  );
+  const list = terms.links.map(({ term, href }) => {
+    const target = href === null ? undefined : targets.get(href);
+    return {
+      term: cleanText(term),
+      definition_id: provisionIdOf(target?.definitionId ?? null),
+      provision_id: provisionIdOf(target?.provisionId ?? null),
+    };
+  });
+  if (terms.truncated) {
+    notes.push(
+      `defined_terms lists the first ${String(MAX_TERM_LINKS)} distinct terms of this text's lists; the rest are left out.`,
+    );
+  }
+  if (incomplete) {
+    notes.push(
+      "The official XML of this version could not be read to the end, so a definition that was not reached shows as null. Try again, or use get_definition.",
+    );
+  }
+  return { list, notes };
+}
+
+/**
  * How a reader can tell that two pages were cut from different renderings (a refresh by
  * another call, an expired or evicted copy, or no cache, between the pages).
  *
@@ -181,6 +247,12 @@ const InputSchema = z
       .boolean()
       .optional()
       .describe("Include amendment history notes (default false)."),
+    include_defined_terms: z
+      .boolean()
+      .optional()
+      .describe(
+        'Also return defined_terms, the list of defined terms that the official XML attaches to the provision (the website\'s "Defined in this Act"), on the first page only (default false). Mostly found in the Income Tax Act 2007.',
+      ),
     max_chars: z
       .number()
       .int()
@@ -201,6 +273,22 @@ const InputSchema = z
     refineSelector(args, ctx);
     refineProvision(args, ctx);
   });
+
+const DefinedTermSchema = z.object({
+  term: z.string().describe("The term as the list gives it."),
+  definition_id: z
+    .string()
+    .nullable()
+    .describe(
+      "ID of the definition paragraph that holds the definition, as get_definition gives it. Null if the link does not lead to a definition in this version, or the term is defined in the body of a provision.",
+    ),
+  provision_id: z
+    .string()
+    .nullable()
+    .describe(
+      "ID of the provision that holds the definition: pass it to get_provision_text. Null if the link does not lead to a definition in this version.",
+    ),
+});
 
 const OutputSchema = z.object({
   ...VersionInfoShape,
@@ -235,6 +323,12 @@ const OutputSchema = z.object({
     .int()
     .describe(
       "Length of the whole provision text, in characters. The same on every page of one reading.",
+    ),
+  defined_terms: z
+    .array(DefinedTermSchema)
+    .optional()
+    .describe(
+      "Only with include_defined_terms, on the first page (offset 0): the provision's listed defined terms, de-duplicated, in the order listed. An interpretation aid as published: see notes.",
     ),
   notes: z.array(z.string()),
 });
@@ -280,6 +374,19 @@ export const getProvisionText = defineTool({
     const maxChars = args.max_chars ?? DEFAULT_MAX_CHARS;
     // Cut points never split a character; max_chars >= 1000, so a page is never empty.
     const { start: offset, end } = pageBounds(doc.text, args.offset ?? 0, maxChars);
+    // Opt-in only, and on the first page only: without the flag the result is unchanged.
+    const wantTerms = args.include_defined_terms === true;
+    const terms =
+      wantTerms && offset === 0
+        ? await definedTerms(
+            doc.terms,
+            deps,
+            record.version_id,
+            args.refresh === true,
+            signal,
+            tracker,
+          )
+        : null;
     return {
       ...versionInfo(record),
       title: cleanText(doc.title === "" ? record.title : doc.title),
@@ -309,9 +416,14 @@ export const getProvisionText = defineTool({
             }
           : null,
       total_chars: doc.text.length,
+      ...(terms === null ? {} : { defined_terms: terms.list }),
       notes: [
         TEXT_SOURCE_NOTE,
         ...selected.notes,
+        ...(terms?.notes ?? []),
+        ...(wantTerms && offset > 0
+          ? ["defined_terms is given on the first page only (offset 0)."]
+          : []),
         // After a part-read by label, "repealed" is not stated flatly: the marker may not be the
         // whole story. By ID it is: the marker is on the one element that has the ID.
         ...(doc.found.repealed && (!doc.incomplete || selector.id !== undefined)
