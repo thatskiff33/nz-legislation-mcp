@@ -24,6 +24,7 @@ const AUDIT_UNTIL_153: Readonly<Record<string, readonly string[]>> = {
     "container-scan",
     "npm",
     "bundle",
+    "sign",
     "publish-release",
   ],
 };

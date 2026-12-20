@@ -119,7 +119,7 @@ Result for 1.1.0, 20 December 2026, cosign 3.1.6 (checksum matched both the valu
 
 ## Bundle
 
-The Claude Desktop bundle (`nz-legislation-mcp.mcpb`) is not signed. Each release lists its
+Releases made after #164 (expected to start at 1.1.1) also sign the Claude Desktop bundle (`nz-legislation-mcp.mcpb`) and `SHA256SUMS`; check them as in the README's [Bundle verification](../README.md#bundle-verification). Releases without `.sigstore.json` files, including 1.1.0, have a checksum only. Each release lists its
 SHA-256, and the npm tarball's, in a `SHA256SUMS` file attached to the release.
 
 1. Download both files from the release and check the bundle:
