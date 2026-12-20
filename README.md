@@ -270,8 +270,9 @@ For clients that support them, there are also:
 <summary>Show detail: Definitions (what get_definition matches, returns and misses)</summary>
 
 `get_definition` reads a version's definition paragraphs from the official XML and returns every
-one whose headword is the term you give, ignoring case and spacing only. Hyphens, apostrophes and
-macrons must be as printed, and there is no fuzzy matching. It never picks one definition: which
+one whose headword is the term you give, ignoring case and spacing only. Hyphens and macrons must
+be as printed, an apostrophe must be the same character as printed, and there is no fuzzy
+matching. It never picks one definition: which
 applies depends on context. Each match gives:
 
 - the provision it is in, with its `provision_id` and a dated `provision_permalink` to cite;
@@ -279,15 +280,18 @@ applies depends on context. Each match gives:
   qualifier after the headword, such as "in subpart EE (Depreciation)", as written;
 - whether it is repealed, and its text;
 - for a definition that points elsewhere ("is defined in section CE 7"), the pointer as written,
-  with the target's ID where the XML links it. The pointer is not followed.
+  with the IDs of the provisions these words link to. The pointer is not followed.
 
-When nothing matches, it says so and suggests headwords that begin the same way. A result holds
+When nothing matches, it says so and suggests headwords that begin the same way. It also names
+any paragraph that lists the term with others in its opening words without it being the headword. A result holds
 at most 10 matches and 30,000 characters of text, with a note if either limit is reached.
 
 Limits to know about: it does not detect local overrides (a provision that applies a definition
 with changes), definitions inside operative provisions, or definitions in other Acts. Some
 headwords are marked in the XML as one list, such as "associated, associated person, person
-associated", and match only as a whole. See [docs/api-notes.md](docs/api-notes.md) for what was
+associated", and some paragraphs list further terms after the headword, such as "estate in
+relation to land, interest in land, and similar terms": these match only as the marked headword,
+and are named in a note instead. See [docs/api-notes.md](docs/api-notes.md) for what was
 checked.
 
 </details>
