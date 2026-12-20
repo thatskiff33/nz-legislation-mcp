@@ -88,7 +88,7 @@ Before approving, check:
 - The run is the `Release` workflow on `main` for the release pull request's merge commit, and
   the waiting jobs are the publishing jobs named in step 3.
 - The tag points at that merge commit.
-- That pull request records an independent review that signed off, and the merge decision
+- That pull request records an independent review that signed off, the owner's approval, shown by GitHub on its final commit, and the merge decision
   (AGENTS.md, rule 6).
 - CI is green on that commit.
 - You know of every change under `.github/`, `scripts/` and `packaging/`, and to the
@@ -304,14 +304,29 @@ done when the pull request for #131 has merged and code owner review is turned o
      `.cursor/`; at the root, `.cursorrules`, CONTRIBUTING.md, PUBLISHING.md, `.github/`,
      `.claude-plugin/`, `plugins/` and `packaging/`. A pull request that changes any of them, the release pull
      request included (it changes `plugins/`), cannot merge without the owner's approving
-     review. The required number of approving reviews stays 0, so other pull requests need
-     none, and an approval is dismissed when a new commit is pushed. GitHub's documentation
-     (read 20 December 2026) does not say either way how code owner review behaves when that
-     number is 0. Confirm it with a read-only check while a release pull request that changes
-     `plugins/` is open (release pull request #121 was open on 20 December 2026), or in general
-     on the first pull request that touches a code-owned path, before the owner approves it:
-     `gh pr view 121 -R thatskiff33/nz-legislation-mcp --json reviewDecision,mergeStateStatus`
-     (with that pull request's number) should show `REVIEW_REQUIRED` and `BLOCKED`.
+     review. Until 20 December 2026 the required number of approving reviews was 0, so other
+     pull requests needed none (see the next item). An approval is dismissed when a new commit
+     is pushed. GitHub's documentation (read 20 December 2026) did not say either way how code
+     owner review behaves when that number is 0. On release pull request #121, on 20 December
+     2026, with 0 approvals required, `reviewDecision` was empty and the merge state was
+     `BLOCKED` until the owner's code owner review. Now that 1 approval is required,
+     `gh pr view <number> -R thatskiff33/nz-legislation-mcp --json reviewDecision,mergeStateStatus`
+     should show `REVIEW_REQUIRED` and `BLOCKED` on an open pull request until the owner
+     approves it.
+   - Approval of every pull request: since 20 December 2026 the `main` ruleset (`protect-main`)
+     requires 1 approving review on every pull request, approval of the most recent reviewable push by
+     someone other than the pusher, and resolved review threads. Its 8 required status checks
+     are strict, so a branch must be up to date with `main` before it merges. The owner approves
+     every pull request, release-please and Dependabot pull requests included (owner decision,
+     20 December 2026, #135; AGENTS.md, rule 6). The ruleset was changed and read back that day.
+     The ruleset's default extra approval for unattributed Copilot pull requests is on; this
+     repository does not use Copilot's cloud agent. Updating a branch is a push. When the agent
+     updated a branch from `main` after the owner approved, GitHub kept the approval (seen on
+     #160, 20 December 2026), so no new approval was needed. GitHub may still dismiss it if the
+     update changes the pull request's own diff; if GitHub shows the pull request as needing
+     review again, the owner approves the new head.
+   - `.github/CODEOWNERS` names the owner for every path (a catch-all above the listed paths), so
+     the code owner review is the owner's on every pull request.
    - Dependabot security updates, secret scanning and push protection: on since 19 December 2026.
 
 ## MCP Registry (manual, after npm)
@@ -328,8 +343,9 @@ The registry checks that the npm package belongs to this server through the `mcp
 
 ## Checks before merging the release pull request
 
-- The owner has approved the release pull request on GitHub. It changes `plugins/`, so the
-  `main` ruleset requires that approval (step 8 above).
+- GitHub shows the owner's approval on the release pull request's final commit, as for every pull
+  request, and its branch is up to date with `main` (AGENTS.md, rule 6; step 8 above). It also
+  changes `plugins/`, so that approval is the required code owner review too.
 - The owner is ready to approve the run. From the merge until npm has the new version, the
   plugin on `main` pins a version that npm does not have, so do not merge and leave the run
   waiting.
