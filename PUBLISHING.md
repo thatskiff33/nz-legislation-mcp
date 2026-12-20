@@ -166,8 +166,12 @@ release, so that every later job is skipped, but this has not been tested.
   say how a re-run leg's output combines with the output the other leg kept from the earlier
   attempt, so after a re-run of one leg the merge may stop with `No amd64 digest from build` (or
   arm64), or with `The digest files do not match the build jobs' outputs`, before it tags
-  anything. If it does, re-run both build jobs (each job's own "Re-run" on the run page), so that
-  both outputs come from one attempt. If the release is abandoned, delete the untagged versions
+  anything. If it does, re-running single jobs will not help: each re-run is a new attempt, and the
+  job not re-run keeps its output from the attempt before. Treat that version as having no image
+  (as for 1.0.2): delete the untagged versions, fix on `main` and release again. With
+  `fail-fast`, a leg still running when the other fails is cancelled, so "Re-run failed jobs" then
+  re-runs both legs in one attempt. The problem arises only when one leg had already finished. If
+  the release is abandoned, delete the untagged versions
   from the package's page on GitHub.
   - The scan inside a container build can still fail after `container-scan` passed in the same
     run, for example on a finding added to Trivy's vulnerability database during the wait (the
