@@ -277,7 +277,8 @@ done when the pull request for #131 has merged and code owner review is turned o
      `REVIEW_REQUIRED`, and `mergeStateStatus` was `BLOCKED`. So an empty `reviewDecision` does
      not mean that no review is needed. To see that a code owner review is still needed:
      - the owner is a requested reviewer (on #121 the request was made when the pull request
-       was opened): `gh pr view <number> -R thatskiff33/nz-legislation-mcp --json reviewRequests`;
+       was opened; on draft pull request #162 on 20 December 2026 no reviewer was requested):
+       `gh pr view <number> -R thatskiff33/nz-legislation-mcp --json reviewRequests`;
      - the merge state is `BLOCKED` while every check is green:
        `gh pr view <number> -R thatskiff33/nz-legislation-mcp --json mergeStateStatus,statusCheckRollup`;
      - the pull request page says, in its merge box, that a review is required (its exact
