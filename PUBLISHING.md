@@ -264,9 +264,10 @@ done when the pull request for #131 has merged and code owner review is turned o
      have its assets or tag changed (see "If a release fails part-way").
    - Code owner review: the `main` ruleset requires a review from code owners, turned on when
      the pull request for #131 merged. That pull request changed `.github/CODEOWNERS` from every
-     file to the owner for any `AGENTS.md` or `CLAUDE.md` wherever it is, and, at the root,
-     CONTRIBUTING.md, PUBLISHING.md, `.github/`, `.claude/`, `.mcp.json`, `.claude-plugin/`,
-     `plugins/` and `packaging/`. A pull request that changes any of them, the release pull
+     file to the owner for these paths: in any directory, `AGENTS.md`, `AGENTS.override.md`,
+     `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json`, `.agents/`, `.claude/`, `.codex/` and
+     `.cursor/`; at the root, `.cursorrules`, CONTRIBUTING.md, PUBLISHING.md, `.github/`,
+     `.claude-plugin/`, `plugins/` and `packaging/`. A pull request that changes any of them, the release pull
      request included (it changes `plugins/`), cannot merge without the owner's approving
      review. The required number of approving reviews stays 0, so other pull requests need
      none, and an approval is dismissed when a new commit is pushed. GitHub's documentation
