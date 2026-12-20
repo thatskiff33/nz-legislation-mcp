@@ -239,20 +239,21 @@ release each. More in [docs/clients.md](docs/clients.md#pinning-a-version).
 
 ### Tools
 
-Seven read-only tools to search, read, compare and check your quota, plus resources and prompts.
+Eight read-only tools to search, read, look up definitions, compare and check your quota, plus resources and prompts.
 
 <details>
 <summary>Show detail: Tools</summary>
 
-| Tool                    | What it does                                                                                                  |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `search_legislation`    | Find Acts, Bills, secondary legislation and amendment papers by title, full text or filters.                  |
-| `get_legislation`       | Metadata and links (not the text) for one version, including the version in force on a past date (`as_at`).   |
-| `list_versions`         | The point-in-time version history of a work.                                                                  |
-| `get_table_of_contents` | Parts, subparts, sections and schedules, each with its provision ID where it has one.                         |
-| `get_provision_text`    | The text of a section, schedule clause or schedule (or, by its ID, a part or subpart), from the official XML. |
-| `compare_versions`      | What changed in a provision between two versions or dates.                                                    |
-| `get_api_quota`         | How much of your daily API quota was left when the API last answered (makes no API call).                     |
+| Tool                    | What it does                                                                                                         |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `search_legislation`    | Find Acts, Bills, secondary legislation and amendment papers by title, full text or filters.                         |
+| `get_legislation`       | Metadata and links (not the text) for one version, including the version in force on a past date (`as_at`).          |
+| `list_versions`         | The point-in-time version history of a work.                                                                         |
+| `get_table_of_contents` | Parts, subparts, sections and schedules, each with its provision ID where it has one.                                |
+| `get_provision_text`    | The text of a section, schedule clause or schedule (or, by its ID, a part or subpart), from the official XML.        |
+| `get_definition`        | Every definition of a term in one version, with the provision it is in, without reading a whole definitions section. |
+| `compare_versions`      | What changed in a provision between two versions or dates.                                                           |
+| `get_api_quota`         | How much of your daily API quota was left when the API last answered (makes no API call).                            |
 
 For clients that support them, there are also:
 
@@ -262,6 +263,32 @@ For clients that support them, there are also:
   section by its ID, `.../provision/DLM5865754`).
 - Two prompts: `find_provision` (find and quote the provision on a topic) and `what_changed`
   (how legislation, or one provision, has changed since a date).
+
+</details>
+
+<details>
+<summary>Show detail: Definitions (what get_definition matches, returns and misses)</summary>
+
+`get_definition` reads a version's definition paragraphs from the official XML and returns every
+one whose headword is the term you give, ignoring case and spacing only. Hyphens, apostrophes and
+macrons must be as printed, and there is no fuzzy matching. It never picks one definition: which
+applies depends on context. Each match gives:
+
+- the provision it is in, with its `provision_id` and a dated `provision_permalink` to cite;
+- the lead-in words, such as "In this Act, unless the context requires otherwise", and any
+  qualifier after the headword, such as "in subpart EE (Depreciation)", as written;
+- whether it is repealed, and its text;
+- for a definition that points elsewhere ("is defined in section CE 7"), the pointer as written,
+  with the target's ID where the XML links it. The pointer is not followed.
+
+When nothing matches, it says so and suggests headwords that begin the same way. A result holds
+at most 10 matches and 30,000 characters of text, with a note if either limit is reached.
+
+Limits to know about: it does not detect local overrides (a provision that applies a definition
+with changes), definitions inside operative provisions, or definitions in other Acts. Some
+headwords are marked in the XML as one list, such as "associated, associated person, person
+associated", and match only as a whole. See [docs/api-notes.md](docs/api-notes.md) for what was
+checked.
 
 </details>
 

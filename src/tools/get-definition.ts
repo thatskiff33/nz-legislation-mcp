@@ -30,8 +30,9 @@ import { refineSelector, selectVersion, VersionSelectorShape } from "./versions.
 /** Most matches returned in one result. */
 const MAX_MATCHES = 10;
 /**
- * Most characters of definition text returned in one result. The longest definition paragraph
- * in the Income Tax Act 2007 (as at 2026-09-04) rendered to under 4,000 characters.
+ * Most characters of definition text returned in one result. The longest definition paragraphs
+ * checked rendered to 6,323 characters ("core acquisition price", Income Tax Act 2007 as at
+ * 2026-09-04) and 5,474 ("tax", Tax Administration Act 1994 as at 2026-10-01).
  *
  * @internal Exported for tests.
  */

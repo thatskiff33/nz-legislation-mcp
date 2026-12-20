@@ -113,9 +113,9 @@ export const ProvisionIdSchema = z
   });
 
 /**
- * Longest defined term accepted by get_definition. The longest headword in the Income Tax Act
- * 2007, the GST Act 1985 and the Tax Administration Act 1994 (checked 20 December 2026) is under
- * 100 characters.
+ * Longest defined term accepted by get_definition. The longest headword in the XML of the Income
+ * Tax Act 2007, the GST Act 1985 and the Tax Administration Act 1994 (checked 20 December 2026)
+ * is 84 characters.
  */
 const MAX_DEFINED_TERM_LENGTH = 200;
 
