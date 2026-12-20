@@ -40,3 +40,13 @@ const LONE_SURROGATE = /[\uD800-\uDFFF]/gu;
 export function wellFormed(text: string): string {
   return text.replace(LONE_SURROGATE, "�");
 }
+
+// eslint-disable-next-line no-control-regex -- removing control characters is the purpose
+export const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/gu;
+
+/**
+ * Zero-width and byte-order-mark characters (U+FEFF appears inside some citations), and
+ * bidirectional embedding, override and isolate controls, which could make displayed text read
+ * differently from its characters.
+ */
+export const INVISIBLE = /[\u200B-\u200D\u2060\uFEFF\u202A-\u202E\u2066-\u2069]/gu;

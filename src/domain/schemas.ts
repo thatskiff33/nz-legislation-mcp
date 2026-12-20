@@ -112,6 +112,18 @@ export const ProvisionIdSchema = z
     if (!result.ok) ctx.addIssue({ code: "custom", message: result.error });
   });
 
+/**
+ * Longest defined term accepted by get_definition. The longest headword in the Income Tax Act
+ * 2007, the GST Act 1985 and the Tax Administration Act 1994 (checked 20 December 2026) is under
+ * 100 characters.
+ */
+const MAX_DEFINED_TERM_LENGTH = 200;
+
+/** A defined term as tool input, matched exactly (case and spacing aside) against headwords. */
+export const DefinedTermSchema = freeText(MAX_DEFINED_TERM_LENGTH).describe(
+  'The defined term, as printed, e.g. "close company". Matched against the headwords of definition paragraphs, ignoring case and spacing only: hyphens, apostrophes (straight or curly) and macrons must be as printed. No fuzzy matching.',
+);
+
 // ---------------------------------------------------------------------------
 // Search input schema
 // ---------------------------------------------------------------------------

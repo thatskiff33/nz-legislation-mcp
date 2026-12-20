@@ -48,7 +48,7 @@ describe("server", () => {
 
   it("tells the model how far results can lag the live API, and what to do about it", () => {
     expect(SERVER_INSTRUCTIONS.split("\n").at(-1)).toBe(
-      "Results can be behind the live API, because this server keeps them in memory: searches, version lists and version details for up to 1 day, and provision text for up to 7 days. A result that used a kept copy says when it was fetched, in its notes. If it matters whether something was published recently, repeat the call with refresh: true to ask PCO again, or tell the user to check legislation.govt.nz.",
+      "Results can be behind the live API, because this server keeps them in memory: searches, version lists and version details for up to 1 day, and provision text and definitions for up to 7 days. A result that used a kept copy says when it was fetched, in its notes. If it matters whether something was published recently, repeat the call with refresh: true to ask PCO again, or tell the user to check legislation.govt.nz.",
     );
   });
 
@@ -58,7 +58,7 @@ describe("server", () => {
     });
     const sent = c.getInstructions() ?? "";
     expect(sent).toContain(
-      "searches, version lists and version details for up to 1 hour, and provision text for up to 3 days.",
+      "searches, version lists and version details for up to 1 hour, and provision text and definitions for up to 3 days.",
     );
     expect(sent).not.toContain("1 day,");
     expect(sent).not.toContain("7 days");
@@ -67,7 +67,7 @@ describe("server", () => {
 
   it("says a lifetime under a minute in words that read as a sentence", () => {
     expect(serverInstructions(cacheLifetimes({ current: 0.01, text: 0.01 }))).toContain(
-      "searches, version lists and version details for less than a minute, and provision text for less than a minute.",
+      "searches, version lists and version details for less than a minute, and provision text and definitions for less than a minute.",
     );
   });
 
@@ -124,6 +124,7 @@ describe("server", () => {
       "list_versions",
       "get_table_of_contents",
       "get_provision_text",
+      "get_definition",
       "compare_versions",
     ]);
     for (const tool of tools.filter((t) => t.name !== "get_api_quota")) {
@@ -160,6 +161,7 @@ describe("server", () => {
       "list_versions",
       "get_table_of_contents",
       "get_provision_text",
+      "get_definition",
       "compare_versions",
       "get_api_quota",
     ]);

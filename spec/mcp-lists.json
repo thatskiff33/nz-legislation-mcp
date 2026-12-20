@@ -847,7 +847,7 @@
       {
         "name": "get_provision_text",
         "title": "Text of a provision",
-        "description": "Get the text of one section, a clause in a schedule, or a whole schedule (or, by its ID, a whole part or subpart) from the official XML. Choose the version with work_id (+ as_at, default today in New Zealand) or version_id. Labels come from get_table_of_contents. In place of the labels you can give provision_id (a DLM or LMS ID from get_table_of_contents or an earlier result): it picks one provision exactly, also where a label repeats, and can select a whole part or subpart. The result's provision gives that ID with two links: provision_permalink (dated: cite this) and latest_url (an address that PCO says the website redirects to the newest version that contains the provision). Long text is paged: continue with the continue_with arguments from the previous page, so all pages come from one version and provision (or raise max_chars for very long provisions such as definitions sections). total_chars is the same on every page of one reading: if it changes between pages, the text has changed, so start again from offset 0. Repealed provisions are marked [Repealed]; quoted words appear in quotation marks.",
+        "description": "Get the text of one section, a clause in a schedule, or a whole schedule (or, by its ID, a whole part or subpart) from the official XML. Choose the version with work_id (+ as_at, default today in New Zealand) or version_id. Labels come from get_table_of_contents. In place of the labels you can give provision_id (a DLM or LMS ID from get_table_of_contents or an earlier result): it picks one provision exactly, also where a label repeats, and can select a whole part or subpart. The result's provision gives that ID with two links: provision_permalink (dated: cite this) and latest_url (an address that PCO says the website redirects to the newest version that contains the provision). Long text is paged: continue with the continue_with arguments from the previous page, so all pages come from one version and provision. For the meaning of a defined term, use get_definition instead of reading a definitions section. total_chars is the same on every page of one reading: if it changes between pages, the text has changed, so start again from offset 0. Repealed provisions are marked [Repealed]; quoted words appear in quotation marks.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1120,6 +1120,268 @@
         },
         "annotations": {
           "title": "Text of a provision",
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      {
+        "name": "get_definition",
+        "title": "Definitions of a term",
+        "description": "Get every definition of a term in one version, from the official XML, without reading a whole definitions section. Choose the version with work_id (+ as_at, default today in New Zealand) or version_id. It matches the headwords of definition paragraphs exactly, ignoring case and spacing only (no fuzzy matching), and returns every match: it never picks one, because which definition applies depends on context. Each match gives the provision it is in (label, heading, provision_id and a dated provision_permalink to cite), the lead-in words (e.g. In this Act, unless the context requires otherwise), any qualifier after the headword (e.g. in subpart EE), whether it is repealed, and its text. A definition that points elsewhere (\"is defined in\", \"has the meaning given in\") is returned as written, with the target's ID where the XML links it, and is not followed. Not detected: local overrides, definitions inside operative provisions, and definitions in other Acts. If nothing matches, it says so and suggests headwords that begin the same way.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "work_id": {
+              "type": "string",
+              "description": "Work identifier from search_legislation, e.g. act_public_2007_97 (Income Tax Act 2007)."
+            },
+            "version_id": {
+              "type": "string",
+              "description": "Version identifier from get_legislation or list_versions, e.g. act_public_2007_97_en_2025-05-29."
+            },
+            "as_at": {
+              "description": "Date (YYYY-MM-DD): use the version as at this date. Only with work_id. Defaults to today in New Zealand.",
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            "refresh": {
+              "description": "Set true to ask PCO again instead of using this server's cached copy. Use it when it matters whether something was published recently. Default false.",
+              "type": "boolean"
+            },
+            "term": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]*$",
+              "description": "The defined term, as printed, e.g. \"close company\". Matched against the headwords of definition paragraphs, ignoring case and spacing only: hyphens, apostrophes (straight or curly) and macrons must be as printed. No fuzzy matching."
+            }
+          },
+          "required": [
+            "term"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "work_id": {
+              "type": "string"
+            },
+            "version_id": {
+              "type": "string"
+            },
+            "version_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "permalink": {
+              "description": "Dated legislation.govt.nz link to exactly this version (use it in citations); it does not move when the law is amended. Null for agency-published records.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "term": {
+              "type": "string",
+              "description": "The term as given."
+            },
+            "total_matches": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "How many definition paragraphs in this version have this headword."
+            },
+            "matches": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "headwords": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The paragraph's headwords as printed: usually one; more where the paragraph defines several terms joined by and, or or a comma."
+                  },
+                  "definition_id": {
+                    "description": "The definition paragraph's own DLM or LMS ID (null if it has none).",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "repealed": {
+                    "type": "boolean",
+                    "description": "True if the definition, or the provision part it sits in, is marked repealed."
+                  },
+                  "provision": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string"
+                          },
+                          "heading": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string",
+                            "description": "The provision in words, e.g. \"section YA 1\" or \"clause 2 of schedule 1\"."
+                          },
+                          "provision_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "provision_permalink": {
+                            "description": "Dated link to the provision in exactly this version (cite this).",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "heading",
+                          "description",
+                          "provision_id",
+                          "provision_permalink"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The provision the definition is in. Pass its provision_id to get_provision_text to read it whole."
+                  },
+                  "lead_in": {
+                    "description": "The words that lead in to the definitions, as written, e.g. \"In this Act, unless the context requires otherwise,—\" or \"In this subpart,—\".",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "qualifier": {
+                    "description": "Words between the headword and \"means\" (or a similar word), as written, e.g. \"in subpart EE\" or \"for a person\". Null if there are none.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "pointer": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "words": {
+                            "type": "string",
+                            "description": "The words from \"is defined in\" (or similar) on, as written."
+                          },
+                          "targets": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "text": {
+                                  "type": "string",
+                                  "description": "The linked words, as written, e.g. section CE 7."
+                                },
+                                "provision_id": {
+                                  "description": "The ID the XML links them to (null if it gives none in the DLM or LMS format).",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "text",
+                                "provision_id"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "words",
+                          "targets"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Set when the definition points elsewhere (\"is defined in\", \"has the meaning given in\", \"has the same meaning as\") instead of defining the term itself. The pointer is not followed."
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "The whole definition paragraph, rendered as in get_provision_text."
+                  }
+                },
+                "required": [
+                  "headwords",
+                  "definition_id",
+                  "repealed",
+                  "provision",
+                  "lead_in",
+                  "qualifier",
+                  "pointer",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "description": "Every match, in document order, up to 10 matches and 30,000 characters of text. The tool never picks one."
+            },
+            "truncated": {
+              "type": "boolean",
+              "description": "True if a limit was reached: the notes say what was left out."
+            },
+            "suggestions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Only when nothing matches: headwords that begin the same way. Suggestions, not matches."
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "work_id",
+            "version_id",
+            "version_date",
+            "title",
+            "permalink",
+            "term",
+            "total_matches",
+            "matches",
+            "truncated",
+            "suggestions",
+            "notes"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "title": "Definitions of a term",
           "readOnlyHint": true,
           "destructiveHint": false,
           "idempotentHint": true,

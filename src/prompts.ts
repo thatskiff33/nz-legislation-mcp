@@ -56,7 +56,8 @@ function findProvisionPrompt(args: z.output<typeof FindArgs>): GetPromptResult {
     "Use the nz-legislation tools:",
     `1. search_legislation to find the work_id${args.legislation === undefined ? " (search content if a title search finds nothing)" : ""}.`,
     `2. get_table_of_contents with that work_id${args.as_at === undefined ? "" : ` and as_at ${args.as_at}`} to find likely sections.`,
-    `3. get_provision_text with the same work_id${args.as_at === undefined ? "" : ` and as_at ${args.as_at}`} (or the version_id from step 2) to read the most relevant sections. Read more than one if the first does not settle it, including definitions.`,
+    `3. get_provision_text with the same work_id${args.as_at === undefined ? "" : ` and as_at ${args.as_at}`} (or the version_id from step 2) to read the most relevant sections. Read more than one if the first does not settle it.`,
+    "4. get_definition with the same version for each defined term that matters, instead of reading a whole definitions section. It lists every definition of the term: say which one applies, and why.",
     "",
     ...CITATION_RULES,
   ]);

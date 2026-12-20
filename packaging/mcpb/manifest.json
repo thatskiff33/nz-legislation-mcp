@@ -60,6 +60,10 @@
       "description": "Get the text of one section, a clause in a schedule, or a whole schedule (or, by its ID, a whole part or subpart) from the official XML."
     },
     {
+      "name": "get_definition",
+      "description": "Get every definition of a term in one version, from the official XML, without reading a whole definitions section."
+    },
+    {
       "name": "compare_versions",
       "description": "Show what changed in one section, schedule clause or schedule (or, by its ID, one part or subpart) between two versions of a work, as a line diff."
     },
