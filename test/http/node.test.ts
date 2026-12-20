@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import type { Server } from "node:http";
 import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
@@ -110,7 +111,7 @@ describe("listen", () => {
     socket.write("GET /stall HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
     await arrived;
     socket.destroy();
-    await released; // would hang (test timeout) if the writer waited for "drain" for ever
+    await released; // would hang (test timeout) if the body were never cancelled
   });
 
   it("cancels the body when the client goes while the producer is waiting", async () => {
@@ -139,6 +140,14 @@ describe("listen", () => {
     expect(response.status).toBe(200);
     controller.abort();
     await released;
+  });
+
+  it("stops waiting for drain when the response closes first", async () => {
+    const res = new EventEmitter() as unknown as Parameters<typeof drainedOrClosed>[0];
+    const waiting = drainedOrClosed(res);
+    res.emit("close");
+    expect(await waiting).toBe(false); // would hang (test timeout) if it waited for "drain" for ever
+    expect(res.listenerCount("drain") + res.listenerCount("close")).toBe(0);
   });
 
   it("does not wait for drain on a response that is already closed", async () => {
