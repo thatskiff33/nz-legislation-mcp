@@ -137,6 +137,35 @@ describe("the 14-day wait on new package versions (pnpm-workspace.yaml)", () => 
     );
   });
 
+  it("cannot be switched off from the environment or an .npmrc", () => {
+    // pnpm 11.27.1 reads settings from pnpm_config_* environment variables. On 20 December 2026
+    // pnpm_config_minimum_release_age=0 let `pnpm add` install a 12-day-old version that it
+    // refused without it, and pnpm_config_trust_lockfile=true set trustLockfile. npm_config_* is
+    // refused too, as the same kind of override for npm. No workflow and no image build sets one.
+    // (scripts/check-mcpb.sh sets npm_config_ignore_scripts for the mcpb CLI, which makes npx
+    // stricter; it is not one of these files.)
+    const files = [
+      ...readdirSync(join(ROOT, ".github/workflows")).map((name) => `.github/workflows/${name}`),
+      "Dockerfile",
+    ];
+    expect(files.length).toBeGreaterThan(5);
+    for (const file of files) expect(read(file), file).not.toMatch(/\b(?:pnpm|npm)_config_/iu);
+    // An .npmrc can set the same in its own syntax (minimum-release-age=0), so there is none,
+    // anywhere in the repository (dependency and build folders aside).
+    const ignored = new Set([".git", "node_modules", "dist", "coverage", ".e2e-dist"]);
+    const found: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+        if (ignored.has(entry.name)) continue;
+        const path = dir === "" ? entry.name : `${dir}/${entry.name}`;
+        if (entry.name.toLowerCase() === ".npmrc") found.push(path);
+        if (entry.isDirectory()) walk(path);
+      }
+    };
+    walk("");
+    expect(found).toEqual([]);
+  });
+
   it("has no waiver that is not one exact version with its advisory, issue and dates", () => {
     expect(waiverProblems(workspace)).toEqual([]);
   });

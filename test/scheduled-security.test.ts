@@ -26,6 +26,116 @@ const HARDEN_RUNNER =
   "        with:\n" +
   "          egress-policy: audit";
 
+// The reviewed text of the three steps whose shell decides whether a check passes or a failure is
+// reported: the cosign install, the signature verification and the report. Comment lines are left
+// out (the parser drops them). The targeted checks below say what each part is for; these pin the
+// whole script, because an edit to its control flow (an early exit, the loop over tags, the retry
+// loop, how `failed` or `verified` is set) can keep every targeted line in place. Any such change
+// must change these constants, so that review sees it.
+const INSTALL_COSIGN_STEP = [
+  "name: Install cosign (pinned, checksum verified)",
+  "        run: |",
+  '          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cosign" \\',
+  '            "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"',
+  '          echo "$COSIGN_SHA256  $RUNNER_TEMP/cosign" | sha256sum --check --strict',
+  '          mkdir -p "$RUNNER_TEMP/cosign-bin"',
+  '          install -m 0755 "$RUNNER_TEMP/cosign" "$RUNNER_TEMP/cosign-bin/cosign"',
+  '          echo "$RUNNER_TEMP/cosign-bin" >> "$GITHUB_PATH"',
+].join("\n");
+
+const VERIFY_STEP = [
+  "name: Verify the signature of every published tag",
+  "        run: |",
+  "          set -euo pipefail",
+  '          repo="${IMAGE#ghcr.io/}"',
+  '          curl -fsS --retry 3 "https://ghcr.io/token?scope=repository:$repo:pull" \\',
+  "            | jq -r '.token | strings | \"Authorization: Bearer \" + .' \\",
+  '            | curl -fsS --retry 3 -H @- -D "$RUNNER_TEMP/tags.headers" -o "$RUNNER_TEMP/tags.json" \\',
+  '              "https://ghcr.io/v2/$repo/tags/list?n=1000"',
+  "          if grep -qi '^link:' \"$RUNNER_TEMP/tags.headers\"; then",
+  '            echo "The tag list has more than one page" >&2',
+  "            exit 1",
+  "          fi",
+  '          jq -e \'.tags | type == "array" and all(type == "string")\' "$RUNNER_TEMP/tags.json" > /dev/null \\',
+  '            || { echo "The registry did not return a list of tags" >&2; exit 1; }',
+  "          signature='sha256-[0-9a-f]{64}(?:\\.(?:sig|att|sbom))?'",
+  "          release='latest|[0-9]+\\.[0-9]+(?:\\.[0-9]+)?'",
+  '          other="$(jq --arg s "$signature" --arg r "$release" \\',
+  '            \'[.tags[] | select(test("\\\\A(?:" + $s + "|" + $r + ")\\\\z") | not)] | length\' "$RUNNER_TEMP/tags.json")"',
+  '          mapfile -t tags < <(jq -r --arg r "$release" \'.tags[] | select(test("\\\\A(?:" + $r + ")\\\\z"))\' "$RUNNER_TEMP/tags.json")',
+  "          failed=0",
+  '          if [[ "$other" != 0 ]]; then',
+  '            echo "The registry has $other tag(s) that are not a release version, latest or a signature" >&2',
+  "            failed=1",
+  "          fi",
+  '          if [[ " ${tags[*]} " != *" latest "* ]]; then',
+  '            echo "The registry has no latest tag" >&2',
+  "            failed=1",
+  "          fi",
+  '          echo "| Tag | Digest | Signed by container.yml on main |" >> "$GITHUB_STEP_SUMMARY"',
+  '          echo "| --- | --- | --- |" >> "$GITHUB_STEP_SUMMARY"',
+  '          for tag in "${tags[@]}"; do',
+  '            digest="$(docker buildx imagetools inspect "$IMAGE:$tag" --format \'{{json .Manifest}}\' | jq -r \'.digest\')" || digest=""',
+  '            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then',
+  '              echo "$IMAGE:$tag could not be resolved to a digest" >&2',
+  '              echo "| $tag | not resolved | no |" >> "$GITHUB_STEP_SUMMARY"',
+  "              failed=1",
+  "              continue",
+  "            fi",
+  "            verified=no",
+  "            for attempt in 1 2 3; do",
+  '              if cosign verify "$IMAGE@$digest" --certificate-oidc-issuer "$CERT_ISSUER" --certificate-identity "$CERT_IDENTITY" > /dev/null; then',
+  "                verified=yes",
+  "                break",
+  "              fi",
+  "              if (( attempt < 3 )); then sleep 15; fi",
+  "            done",
+  '            echo "| $tag | $digest | $verified |" >> "$GITHUB_STEP_SUMMARY"',
+  '            if [[ "$verified" != yes ]]; then',
+  '              echo "$IMAGE:$tag ($digest) did not verify" >&2',
+  "              failed=1",
+  "            fi",
+  "          done",
+  "          if (( failed )); then exit 1; fi",
+].join("\n");
+
+const REPORT_STEP = [
+  "name: Open the issue, or comment on the open one",
+  "        env:",
+  "          GH_TOKEN: ${{ github.token }}",
+  "          AUDIT_RESULT: ${{ needs.audit.result }}",
+  "          SCAN_RESULT: ${{ needs.scan.result }}",
+  "          SIGNATURES_RESULT: ${{ needs.signatures.result }}",
+  "          ISSUE_TITLE: Scheduled security checks failed",
+  "        run: |",
+  "          set -euo pipefail",
+  '          for result in "$AUDIT_RESULT" "$SCAN_RESULT" "$SIGNATURES_RESULT"; do',
+  '            [[ "$result" =~ ^(success|failure|cancelled|skipped)$ ]] || { echo "Unexpected job result" >&2; exit 1; }',
+  "          done",
+  "          body=\"$(printf '%s\\n' \\",
+  '            "The scheduled security checks (.github/workflows/scheduled-security.yml) did not pass." \\',
+  '            "" \\',
+  '            "- Dependency audit of main: $AUDIT_RESULT" \\',
+  '            "- Scan of the newest published container image (linux/amd64 and linux/arm64): $SCAN_RESULT" \\',
+  '            "- Signatures of the published image tags: $SIGNATURES_RESULT" \\',
+  '            "" \\',
+  '            "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \\',
+  '            "" \\',
+  '            "The findings are in that run\'s job logs. They are not copied here on purpose. What to do next is in docs/development.md (\\"Security fix fast path\\"). Close this issue once a run passes; until then each run that does not pass adds a comment.")"',
+  '          numbers="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&sort=created&direction=asc&per_page=100" \\',
+  '            | jq -r --arg title "$ISSUE_TITLE" \'.[] | select(has("pull_request") | not) | select(.title == $title and .user.login == "github-actions[bot]") | .number\')"',
+  "          number=\"${numbers%%$'\\n'*}\"",
+  '          if [[ -n "$number" ]]; then',
+  '            [[ "$number" =~ ^[0-9]+$ ]] || { echo "Not an issue number" >&2; exit 1; }',
+  "            jq -n --arg body \"$body\" '{body: $body}' \\",
+  "              | gh api --method POST \"repos/$GITHUB_REPOSITORY/issues/$number/comments\" --input - --jq '.html_url'",
+  "          else",
+  '            jq -n --arg title "$ISSUE_TITLE" --arg body "$body" \'{title: $title, body: $body, labels: ["security"]}\' \\',
+  '              | gh api --method POST "repos/$GITHUB_REPOSITORY/issues" --input - \\',
+  '                --jq \'if any(.labels[]; .name == "security") then .html_url else error("opened without the security label") end\'',
+  "          fi",
+].join("\n");
+
 /** Every ${{ }} expression in a text, in order. */
 const expressions = (text: string): string[] =>
   [...text.matchAll(/\$\{\{.*?\}\}/gu)].map((m) => m[0]);
@@ -352,6 +462,11 @@ describe("scheduled security workflow", () => {
       );
     });
 
+    it("runs exactly the reviewed install and verification scripts", () => {
+      expect(install).toBe(INSTALL_COSIGN_STEP);
+      expect(verify).toBe(VERIFY_STEP);
+    });
+
     it("lists the tags anonymously, never keeping the token, and reads one whole page", () => {
       expect(verify).toMatch(/^name: Verify the signature of every published tag\n/u);
       expect(verify).toContain("set -euo pipefail");
@@ -397,6 +512,10 @@ describe("scheduled security workflow", () => {
     const script = runLines(`${report}\n`)
       .map(({ text: line }) => line)
       .join("\n");
+
+    it("runs exactly the reviewed script", () => {
+      expect(step).toBe(REPORT_STEP);
+    });
 
     it("runs when any check did not pass, on main only", () => {
       expect(needs(report)).toEqual(["audit", "scan", "signatures"]);
