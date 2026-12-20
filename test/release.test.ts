@@ -673,6 +673,7 @@ describe("release workflow", () => {
       "timeout-minutes",
       "environment",
       "permissions",
+      "outputs",
       "steps",
     ]);
     expect(jobKeys(called("build")).get("if")).toBe("github.event_name != 'pull_request'");
