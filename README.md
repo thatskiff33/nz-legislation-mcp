@@ -7,6 +7,7 @@
   <a href="https://github.com/thatskiff33/nz-legislation-mcp/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/thatskiff33/nz-legislation-mcp/actions/workflows/ci.yml/badge.svg?branch=main" height="20" alt="CI status on main"></a>
   <a href="https://github.com/thatskiff33/nz-legislation-mcp/blob/main/LICENSE"><img src="https://img.shields.io/github/license/thatskiff33/nz-legislation-mcp" height="20" alt="Licence: Apache-2.0"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/thatskiff33/nz-legislation-mcp"><img src="https://api.securityscorecards.dev/projects/github.com/thatskiff33/nz-legislation-mcp/badge" height="20" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/18414"><img src="https://www.bestpractices.dev/projects/18414/badge" height="20" alt="OpenSSF Best Practices: passing"></a>
   <a href="https://github.com/thatskiff33/nz-legislation-mcp/blob/main/package.json"><img src="https://img.shields.io/node/v/nz-legislation-mcp" height="20" alt="Node.js version required"></a>
   <a href="#image-verification"><img src="https://img.shields.io/badge/container-signed%20with%20Sigstore-blue" height="20" alt="Container image signed with Sigstore"></a>
 </p>
@@ -21,16 +22,19 @@ Ask your AI assistant about New Zealand legislation in everyday words. It can fi
 read the text of a section, see an Act as it stood on a past date, and compare two versions.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/how-it-works.svg" width="880" height="330" alt="How it works. You ask your AI assistant, such as Claude. It uses nz-legislation-mcp, which asks the NZ Legislation API run by PCO, at api.legislation.govt.nz. Your key goes only there. Text is also read from the legislation.govt.nz website, without your key. Text and links come back to you.">
+  <picture>
+    <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/how-it-works-narrow.svg">
+    <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/how-it-works.svg" width="880" alt="How it works. You ask your AI assistant, such as Claude. It uses nz-legislation-mcp, which asks the NZ Legislation API run by PCO, at api.legislation.govt.nz. Your key goes only there. Text is also read from the legislation.govt.nz website, without your key. Text and links come back to you through your AI assistant.">
+  </picture>
 </p>
 
 For example, you could ask:
 
-- <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/search.svg" width="24" height="24" align="absmiddle" alt="Magnifying glass"> "Find New Zealand Acts with 'privacy' in the title."
-- <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/quote.svg" width="24" height="24" align="absmiddle" alt="Quotation marks"> "Quote the section of the Residential Tenancies Act 1986 that deals with bonds."
-- <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/calendar.svg" width="24" height="24" align="absmiddle" alt="Calendar"> "What did section CB 6 of the Income Tax Act 2007 say on 1 April 2010?"
-- <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/compare.svg" width="24" height="24" align="absmiddle" alt="Two arrows"> "What has changed in that section since then?"
-- <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/contents.svg" width="24" height="24" align="absmiddle" alt="List"> "Show me the table of contents of the Secondary Legislation Act 2021."
+- <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/search.svg" width="24" height="24" align="absmiddle" alt=""> "Find New Zealand Acts with 'privacy' in the title."
+- <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/quote.svg" width="24" height="24" align="absmiddle" alt=""> "Quote the section of the Residential Tenancies Act 1986 that deals with bonds."
+- <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/calendar.svg" width="24" height="24" align="absmiddle" alt=""> "What did section CB 6 of the Income Tax Act 2007 say on 1 April 2010?"
+- <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/compare.svg" width="24" height="24" align="absmiddle" alt=""> "What has changed in that section since then?"
+- <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/contents.svg" width="24" height="24" align="absmiddle" alt=""> "Show me the table of contents of the Secondary Legislation Act 2021."
 
 Results link to the dated version on legislation.govt.nz, where the website has one, so you can
 check what the assistant tells you.
@@ -43,7 +47,10 @@ official version is on [legislation.govt.nz](https://www.legislation.govt.nz).
 ## Getting started
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/setup-steps.svg" width="880" height="254" alt="Three steps. 1: get a key by emailing PCO. 2: install the file. Download the .mcpb file and open it in Claude Desktop. 3: ask a question in everyday words.">
+  <picture>
+    <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/setup-steps-narrow.svg">
+    <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/setup-steps.svg" width="880" alt="Three steps. 1: get a key by emailing PCO. 2: install the file. Download the .mcpb file and open it in Claude Desktop. 3: ask a question in everyday words.">
+  </picture>
 </p>
 
 In Claude Desktop:
@@ -68,39 +75,65 @@ release, download the file from that release and open it in the same way.
 
 ### Other apps
 
-|                                                                                                                                                              | You use                                                             | Where to start                                                       |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/desktop.svg" width="32" height="32" alt="Computer screen"> | Claude Desktop                                                      | The steps above                                                      |
-| <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/terminal.svg" width="32" height="32" alt="Terminal">       | Claude Code                                                         | [Quick start](#quick-start), or the [Claude plugin](#claude-plugin)  |
-| <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/apps.svg" width="32" height="32" alt="App tiles">          | The ChatGPT desktop app, Codex CLI, Cursor, VS Code, Gemini CLI     | [docs/clients.md](docs/clients.md)                                   |
-| <img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/server.svg" width="32" height="32" alt="Server">           | ChatGPT on the web, Claude on the web or mobile, Grok (the xAI API) | A self-hosted endpoint: [docs/self-hosting.md](docs/self-hosting.md) |
+<table>
+  <tr>
+    <th></th>
+    <th>You use</th>
+    <th>Where to start</th>
+  </tr>
+  <tr>
+    <td width="58"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/desktop.svg" width="32" height="32" alt=""></td>
+    <td>Claude Desktop</td>
+    <td>The steps above</td>
+  </tr>
+  <tr>
+    <td width="58"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/terminal.svg" width="32" height="32" alt=""></td>
+    <td>Claude Code</td>
+    <td><a href="#quick-start">Quick start</a>, or the <a href="#claude-plugin">Claude plugin</a></td>
+  </tr>
+  <tr>
+    <td width="58"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/apps.svg" width="32" height="32" alt=""></td>
+    <td>The ChatGPT desktop app, Codex CLI, Cursor, VS Code, Gemini CLI</td>
+    <td><a href="docs/clients.md">docs/clients.md</a></td>
+  </tr>
+  <tr>
+    <td width="58"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/server.svg" width="32" height="32" alt=""></td>
+    <td>ChatGPT on the web, Claude on the web or mobile, Grok (the xAI API)</td>
+    <td>A self-hosted endpoint: <a href="docs/self-hosting.md">docs/self-hosting.md</a></td>
+  </tr>
+</table>
 
 ## Security
 
 <table>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/read-only.svg" width="40" height="40" alt="Open book"></td>
+    <td width="66"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/read-only.svg" width="40" height="40" alt=""></td>
     <td><strong>It only reads.</strong><br>No tool can change anything.</td>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/key.svg" width="40" height="40" alt="Key"></td>
+    <td width="66"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/key.svg" width="40" height="40" alt=""></td>
     <td><strong>Your key goes only to PCO.</strong><br>Only to <code>api.legislation.govt.nz</code>. Never logged, put in a web address or sent back to your assistant.</td>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/globe.svg" width="40" height="40" alt="Globe"></td>
+    <td width="66"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/globe.svg" width="40" height="40" alt=""></td>
     <td><strong>Only the legislation websites.</strong><br><code>api.legislation.govt.nz</code> and <code>www.legislation.govt.nz</code>. A self-hosted server also contacts your sign-in provider.</td>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/clock.svg" width="40" height="40" alt="Clock"></td>
+    <td width="66"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/clock.svg" width="40" height="40" alt=""></td>
     <td><strong>Kept in memory only.</strong><br>Results for up to 24 hours, text for up to 7 days. Never written to disk. <a href="#caching">Refresh, change or turn off</a>.</td>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/approval.svg" width="40" height="40" alt="Shield with a tick"></td>
-    <td><strong>Releases need the owner's approval.</strong><br>Since 19 December 2026, the owner approves each one on GitHub. The Claude Desktop bundle is not signed. <a href="#security-details">Security details</a>.</td>
+    <td width="66"><img src="https://raw.githubusercontent.com/thatskiff33/nz-legislation-mcp/main/docs/assets/icons/approval.svg" width="40" height="40" alt=""></td>
+    <td><strong>Releases need the owner's approval.</strong><br>Since 19 December 2026, nothing is published until the owner approves it on GitHub. The Claude Desktop bundle is not signed. <a href="#security-details">Security details</a>.</td>
   </tr>
 </table>
 
 Found a security problem? Please report it privately: see [SECURITY.md](SECURITY.md).
+
+## Feedback
+
+Report bugs and ask for features in
+[GitHub issues](https://github.com/thatskiff33/nz-legislation-mcp/issues).
 
 ---
 
@@ -119,7 +152,7 @@ Four routes: npm (run with `npx`), the Claude Desktop bundle, the Claude Code pl
 container image.
 
 <details>
-<summary>Show detail</summary>
+<summary>Show detail: Installation</summary>
 
 | Route                 | Where to get it                                                                                                     | Version                        |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
@@ -136,7 +169,7 @@ Node.js 22 or later and your own key: run `npx -y nz-legislation-mcp setup`, the
 to your AI client.
 
 <details>
-<summary>Show detail</summary>
+<summary>Show detail: Quick start</summary>
 
 You need Node.js 22 or later and your own Legislation API key. Request one by email to
 contact@pco.govt.nz (see [legislation.govt.nz/developer-api](https://www.legislation.govt.nz/developer-api/)).
@@ -178,7 +211,7 @@ For Claude Code: the plugin asks for your key and keeps it in your system's secu
 store, so you can skip `setup`.
 
 <details>
-<summary>Show detail</summary>
+<summary>Show detail: Claude plugin</summary>
 
 ```sh
 /plugin install nz-legislation-mcp --marketplace thatskiff33/nz-legislation-mcp
@@ -192,13 +225,13 @@ On Claude Code versions before 2.1.275, run
 
 #### Version pinning
 
-The `npx` commands above run the latest release. Write a version after the package name to stay
+The `npx` commands in Quick start run the latest release. Write a version after the package name to stay
 on one release.
 
 <details>
-<summary>Show detail</summary>
+<summary>Show detail: Version pinning</summary>
 
-The `npx` commands above name no version, so `npx` checks npm at each start and runs the latest
+The `npx` commands in Quick start name no version, so `npx` checks npm at each start and runs the latest
 release, unless a copy is installed globally, or in the current folder or a folder above it. To stay on one release,
 write its version after the package name:
 
@@ -219,7 +252,7 @@ release each. More in [docs/clients.md](docs/clients.md#pinning-a-version).
 Seven read-only tools to search, read, compare and check your quota, plus resources and prompts.
 
 <details>
-<summary>Show detail</summary>
+<summary>Show detail: Tools</summary>
 
 | Tool                    | What it does                                                                                                  |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -243,7 +276,7 @@ For clients that support them, there are also:
 </details>
 
 <details>
-<summary>Provision IDs and links (what the IDs are, what the tools return, and the limits)</summary>
+<summary>Show detail: Provision IDs and links (what the IDs are, what the tools return, and the limits)</summary>
 
 The official XML gives elements an ID, such as `DLM1512304` or (for newer ones) `LMS268933`. In
 the Acts this project checked (two documents of the Income Tax Act 2007 and one of the Secondary
@@ -290,11 +323,12 @@ Limits to know about:
 
 ### Caching
 
-Results are kept in memory for up to 24 hours, and provision text for up to 7 days. You can ask
-for a refresh, change the times or turn it off.
+Results are kept in memory for up to 24 hours, and provision text for up to 7 days, so a new
+version or correction can take that long to show. You can ask for a refresh, change the times or
+turn it off.
 
 <details>
-<summary>Show detail</summary>
+<summary>Show detail: Caching</summary>
 
 The Legislation API is a live view: it changes through the day as the Parliamentary Counsel
 Office (PCO) publishes legislation. To answer faster and make fewer requests against your daily
@@ -355,7 +389,7 @@ All settings are environment variables, checked at start-up. The full list is in
 [docs/self-hosting.md](docs/self-hosting.md#configuration).
 
 <details>
-<summary>Show detail</summary>
+<summary>Show detail: Configuration</summary>
 
 The ones a local install may use:
 
@@ -380,7 +414,7 @@ For clients that cannot start a local program: a hardened HTTP mode that require
 from `localhost`.
 
 <details>
-<summary>Show detail</summary>
+<summary>Show detail: Remote endpoint</summary>
 
 Clients that cannot start a local program (ChatGPT on the web, Claude on the web, Grok) need a
 remote HTTPS endpoint. The server has a hardened HTTP mode that only admits you, through your own
@@ -396,7 +430,7 @@ for Docker Compose with Caddy, provider recipes (Auth0, Keycloak) and troublesho
 The container image is signed with Sigstore cosign. Verify the digest you will run, then pin it.
 
 <details>
-<summary>Show detail</summary>
+<summary>Show detail: Image verification</summary>
 
 Release images are published, from 1.0.1 (1.0.2 has none: see [PUBLISHING.md](PUBLISHING.md)), to `ghcr.io/thatskiff33/nz-legislation-mcp` for
 `linux/amd64` and `linux/arm64`, signed with Sigstore cosign (keyless), with an SBOM and build
@@ -428,7 +462,7 @@ Checked by hand with version 1.0.1 on 7 and 8 November 2026
 Desktop, the ChatGPT desktop app and ChatGPT on the web.
 
 <details>
-<summary>Show detail</summary>
+<summary>Show detail: Tested clients</summary>
 
 The local clients ran on Windows 11.
 
@@ -453,7 +487,7 @@ Your key goes only to `api.legislation.govt.nz`, the tools are read-only, and ea
 for the owner's approval.
 
 <details>
-<summary>Show detail</summary>
+<summary>Show detail: Security details</summary>
 
 - Your key is only ever sent, as a request header, to `api.legislation.govt.nz`. It is never
   logged, put in a URL or returned to the AI client.
