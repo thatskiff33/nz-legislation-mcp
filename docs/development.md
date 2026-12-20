@@ -110,7 +110,7 @@ Steps:
    - Nothing changes in `.github/dependabot.yml`: its cooldown does not delay security updates.
    - If Dependabot opened the pull request, pushing the waiver to its branch stops Dependabot rebasing it ("By default, Dependabot will stop rebasing a pull request once extra commits have been pushed to it", GitHub's documentation, read 20 December 2026). Keep the branch up to date by hand from then on.
 
-4. Review as for any change: an independent review signs off and CI is green (AGENTS.md). No check is skipped or loosened, and no advisory is excepted from the audit or the scan. For a waiver, the reviewer also checks from primary sources:
+4. Review as for any change: an independent review signs off, CI is green and the owner approves the pull request on GitHub (AGENTS.md, rule 6). No check is skipped or loosened, and no advisory is excepted from the audit or the scan. For a waiver, the reviewer also checks from primary sources:
    - that the advisory in the GitHub Advisory Database names this package, and lists the waived version as the first patched version for the version line in use;
    - the publish date the registry gives;
    - the diff from the locked version (`npm diff --diff=<name>@<old> --diff=<name>@<new>`), and any dependency the new version adds.
