@@ -80,7 +80,7 @@ To use one:
 
    The identity is the workflow file and the branch it ran from (`job_workflow_ref`). On 1.0.1 this command passed (cosign v3.1.4, 7 November 2026, recorded on #11), and the same command with a different workflow in the identity failed. If verification fails on the identity, cosign's error (v3.1.4) names the identity it found (`expected SAN value "...", got "..."`); report that value.
 
-2. Set `NZLM_IMAGE` in `deploy/.env` to that digest, for example `ghcr.io/thatskiff33/nz-legislation-mcp:1.1.0@sha256:<digest>`. A tag can later be moved; a digest cannot. Never use an unpinned `latest`.
+2. Set `NZLM_IMAGE` in `deploy/.env` to that digest. For 1.1.0 that is `ghcr.io/thatskiff33/nz-legislation-mcp:1.1.0@sha256:be78f5c945b69fe969f30f98c3ab06ae1f3ab53e02c3b8816956d066d23374d5`. A tag can later be moved; a digest cannot. Never use an unpinned `latest`.
 
 ### Running the container without Compose
 

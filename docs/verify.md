@@ -13,9 +13,10 @@ The package is published from `release.yml` with trusted publishing and provenan
 registry signatures and provenance attestations" of what is installed, and needs npm 9.5.0 or
 later.
 
-1. Install the package in a project folder, or in an empty folder just for the check:
+1. Install the package in an empty folder:
 
    ```sh
+   mkdir nzlm-check && cd nzlm-check
    npm install nz-legislation-mcp@1.1.0 --ignore-scripts
    npm audit signatures
    ```
@@ -86,15 +87,18 @@ v3, and on 7 November 2026 cosign 2.4.1 reported "no signatures found" for 1.0.1
    ```
 
    Do not loosen the identity (for example with `--certificate-identity-regexp`). If it fails on
-   the identity, cosign's error names the identity it found (`expected SAN value "...", got
-"..."`).
+   the identity, cosign's error names the identity it found
+   (`expected SAN value "...", got "..."`).
 
 3. Pin that digest. A tag can be moved later; a digest cannot. For Docker Compose, set
    `NZLM_IMAGE` in `deploy/.env`:
 
    ```sh
-   NZLM_IMAGE=ghcr.io/thatskiff33/nz-legislation-mcp:1.1.0@sha256:<digest>
+   echo "NZLM_IMAGE=ghcr.io/thatskiff33/nz-legislation-mcp:1.1.0@$digest"
    ```
+
+   Copy the line it prints into `deploy/.env`. For 1.1.0 it is
+   `NZLM_IMAGE=ghcr.io/thatskiff33/nz-legislation-mcp:1.1.0@sha256:be78f5c945b69fe969f30f98c3ab06ae1f3ab53e02c3b8816956d066d23374d5`.
 
    Docker pulled by the digest in this form (Docker 29.10.2, 20 December 2026). Never use an
    unpinned `latest`.
@@ -153,4 +157,6 @@ Result for 1.1.0, 20 December 2026, GitHub CLI 2.107.0:
   `4b966e9953d0612ab82c03de3e749d5769be56e3` and listing both assets with their digests.
 - `gh release verify-asset` passed for the bundle and failed for a file that was not an asset.
 - Signed out, `gh release verify-asset` stopped and asked for `gh auth login`.
-- `gh release verify v1.0.1` reported "No attestations for tag v1.0.1".
+- `gh release verify v1.0.1` failed with
+  `no attestations for tag v1.0.1 (sha1:00bb0a698cf1b0b8564387fb30eacbe819a13a67)`. v1.0.2 gives
+  the same.
