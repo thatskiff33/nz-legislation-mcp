@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="compare-title compare-desc">
+  <title id="compare-title">Two arrows</title>
+  <desc id="compare-desc">Two arrows in opposite directions: compare two versions.</desc>
+  <!-- A navy tile in the banner's colours, so the icon reads the same on light and dark pages. -->
+  <rect x="1" y="1" width="46" height="46" rx="10" fill="#1c2c4f" stroke="#34466e" stroke-width="2"/>
+  <g fill="none" stroke="#d4ae5c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 18h22M29 13l5 5-5 5M36 30H14M19 25l-5 5 5 5"/>
+  </g>
+</svg>
