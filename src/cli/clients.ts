@@ -33,12 +33,17 @@ interface ClientGuide {
 const json = (value: unknown): string => JSON.stringify(value, null, 2);
 const block = (language: string, code: string): string => `\`\`\`${language}\n${code}\n\`\`\``;
 
-/** "Add to Cursor" link: base64 of the server config, URL-encoded. */
-function cursorInstallLink(): string {
+/** The query of a Cursor install link: the name, and base64 of the server config, URL-encoded. */
+function cursorInstallQuery(): string {
   const config = Buffer.from(JSON.stringify({ type: "stdio", ...CLIENT_LAUNCH })).toString(
     "base64",
   );
-  return `cursor://anysphere.cursor-deeplink/mcp/install?name=${SERVER_ID}&config=${encodeURIComponent(config)}`;
+  return `name=${SERVER_ID}&config=${encodeURIComponent(config)}`;
+}
+
+/** "Add to Cursor" link. */
+function cursorInstallLink(): string {
+  return `cursor://anysphere.cursor-deeplink/mcp/install?${cursorInstallQuery()}`;
 }
 
 /** The server entry VS Code's `--add-mcp` and install link take: JSON including the name. */
@@ -49,6 +54,23 @@ function vscodeServerJson(): string {
 /** VS Code install link: the URL-encoded server entry. */
 function vscodeInstallLink(): string {
   return `vscode:mcp/install?${encodeURIComponent(vscodeServerJson())}`;
+}
+
+/**
+ * The README's install buttons for Cursor and VS Code: the same configs as the links above,
+ * behind https addresses, because GitHub removes `cursor://` and `vscode:` links from a README.
+ * VS Code documents its redirect wrapper (https://code.visualstudio.com/api/extension-guides/ai/mcp,
+ * checked 20 December 2026). Cursor's docs give only the `cursor://` form; `cursor.com/install-mcp`
+ * is Cursor's own page that opens it. Neither names a version or holds a key, so a release
+ * cannot leave them out of date (test/docs.test.ts checks the README against these).
+ *
+ * @internal Used by test/docs.test.ts.
+ */
+export function readmeInstallLinks(): { readonly cursor: string; readonly vscode: string } {
+  return {
+    cursor: `https://cursor.com/install-mcp?${cursorInstallQuery()}`,
+    vscode: `https://vscode.dev/redirect?url=${encodeURIComponent(vscodeInstallLink())}`,
+  };
 }
 
 const stdioServers = { mcpServers: { [SERVER_ID]: { ...CLIENT_LAUNCH } } };
